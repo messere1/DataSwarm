@@ -17,6 +17,7 @@ DataSwarm 完整分析的后端编排核心。规约见 `docs/specs/S_02`（编�
 | worker | `worker.py`、`worker_batch.py`、`worker_dialogue.py`、`recovery.py`、`transient.py`、`behavior_policy.py` |
 | 证据/计算 | `evidence.py`、`data_products.py`、`task_acceptance.py`、`result_tools.py`、`result_reader.py`、`compute_*.py`、`parent_compute.py`、`algorithm_tools.py` |
 | 召回 | `recall.py`、`recall_scoring.py`、`rerank.py`、`context_pack.py`、`graph_expand.py`、`field_context.py`、`full_context.py`、`service.py` |
+| 本体资料消费 | `graph_expand` 经 `semantic/workbench.entity_seeds` 扩展当前映射的表列；`service` 和 `fetch_service._public_context` 追加有界语义资料，`model_materials` 保留。视图不影响召回，手动关系不生成 join（S05/S07） |
 | 报告/追踪 | `report_contract.py`、`report_numbers.py`、`report_validation.py`、`report_recovery.py`、`trace_view.py`、`views.py`、`notify.py` |
 
 ## 调用链

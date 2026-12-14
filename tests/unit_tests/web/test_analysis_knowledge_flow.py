@@ -20,6 +20,11 @@ def _asset(asset_id, kind, title, scope):
 @pytest.fixture
 def env(monkeypatch):
     from dataswarm.knowledge.engine.analysis import field_context
+    from dataswarm.knowledge.engine.semantic import workbench_store
+
+    # This fixture supplies an in-memory authority catalog, without a metadata
+    # connection. There are no authored workbench relations in these scenarios.
+    monkeypatch.setattr(workbench_store, "records", lambda kind: [])
 
     monkeypatch.setattr(field_context.repository, "read_field_profiles", lambda *_: {})
     snapshot = _snapshot(with_join=True)

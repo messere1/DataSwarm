@@ -81,6 +81,11 @@ class WorkspaceContext:
 _current_workspace_id: ContextVar[str | None] = ContextVar(
     "current_workspace_id", default=None
 )
+# set_current 进入作用域时解析好的工作空间，最内层在末尾，reset 时弹出。
+# 单独存放，_current_workspace_id 仍然是单纯的工作空间标识。
+_scoped_workspaces: ContextVar[tuple[WorkspaceContext | None, ...]] = ContextVar(
+    "scoped_workspaces", default=()
+)
 
 
 def _config_path() -> Path:
@@ -259,11 +264,11 @@ def current_workspace() -> WorkspaceContext:
     """当前调用链的工作空间（ContextVar 缺省时按配置形态分流）。
 
     解析链（决策四）：
-    - legacy env 覆盖（JIUWENSWARM_ORCH_DB，直连 ref）优先级最高（方案风险表：仅多库化不动语义）。
+    - ContextVar（请求/会话显式设置）及进入作用域时解析好的工作空间。
+    - legacy env 覆盖（JIUWENSWARM_ORCH_DB，直连 ref）。
     - env ``JIUWENSWARM_WORKSPACE_ID``（bash 子进程注入的会话选中工作空间）——
       编排脚本经 subprocess 链调用 orchestration/db 时 ContextVar 不会传播，
       靠此 env 解析（建仓 plan_to_tasks→orch_db 事故链）。
-    - ContextVar（AgentServer 进程内 rail 设置）。
     - 配置了多个工作空间且上下文缺失 → ``WORKSPACE_CONTEXT_REQUIRED``（决策八-1，大声失败）。
     - 单工作空间/legacy → 静默默认。
     """
@@ -271,6 +276,12 @@ def current_workspace() -> WorkspaceContext:
 
     requested = _current_workspace_id.get()
     if requested:
+        scoped = _scoped_workspaces.get()
+        if scoped and scoped[-1] is not None and scoped[-1].workspace_id == requested:
+            # 完整解析要读登记表并校验全部空间，每次连库都做一遍是纯开销。
+            # 作用域内沿用进入时的结果：标识和元库地址在空间登记后不会变化，
+            # 登记的变化（如空间被删除）从下一个作用域开始生效。
+            return scoped[-1]
         return resolve(requested)
     env = db_connector.env_orch_db_ref()
     if env:
@@ -282,13 +293,16 @@ def current_workspace() -> WorkspaceContext:
 
 
 def set_current(workspace_id: str | None) -> Token[str | None]:
-    if workspace_id:
-        resolve(workspace_id)
+    resolved = resolve(workspace_id) if workspace_id else None
+    _scoped_workspaces.set((*_scoped_workspaces.get(), resolved))
     return _current_workspace_id.set(_text(workspace_id) or None)
 
 
 def reset(token: Token[str | None]) -> None:
     _current_workspace_id.reset(token)
+    scoped = _scoped_workspaces.get()
+    if scoped:
+        _scoped_workspaces.set(scoped[:-1])
 
 
 def same_physical_ref(ref_a: str, ref_b: str) -> bool:
@@ -452,6 +466,10 @@ def business_db_ref(workspace_id: str | None = None) -> str:
 
 
 def metadata_db_ref(workspace_id: str | None = None) -> str:
+    """Return the metadata ref, reusing the selected scope for the same workspace."""
+    requested = _text(workspace_id) or _current_workspace_id.get()
+    if requested and requested == _current_workspace_id.get():
+        return current_workspace().metadata_db_ref
     return resolve(workspace_id).metadata_db_ref
 
 

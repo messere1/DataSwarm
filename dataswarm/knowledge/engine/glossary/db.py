@@ -14,7 +14,7 @@ import logging
 import threading
 import unicodedata
 import uuid
-from typing import Any
+from typing import Any, cast
 
 from dataswarm.knowledge.engine.common.meta_db import _connect, _exec, _fetch_dicts, _fetch_one_dict, _now
 
@@ -421,8 +421,8 @@ def _check_alias_conflicts(aliases: list[str], exclude_term_id: str | None) -> l
     return conflicts
 
 
-def create_term(data: dict) -> dict:
-    """新建术语。校验失败抛 ValueError（API 层转 400）。"""
+def create_term(data: dict, *, conn=None) -> dict:
+    """新建术语。传入 conn 时不提交/关闭，供实体结构同事务保存；校验失败抛 ValueError。"""
     _ensure_table()  # 存量库首次操作也可能是 create：必须先补 scope_json 列
     name = str(data.get("name", "")).strip()
     definition = str(data.get("definition", "")).strip()
@@ -432,8 +432,9 @@ def create_term(data: dict) -> dict:
     term_id = data.get("term_id") or new_term_id()
     now = _now()
     fingerprint = compute_fingerprint(name, definition, synonyms)
+    own = conn is None
     with _write_lock:
-        conn = _connect()
+        conn = conn or _connect()
         try:
             _exec(
                 conn,
@@ -461,17 +462,22 @@ def create_term(data: dict) -> dict:
 
             associations.record_scope(conn, workspace_context.current_workspace().workspace_id or "default",
                                       "term", term_id, scope, explicit_write=True)
-            conn.commit()
+            if own:
+                conn.commit()
+            created = _decorate(_fetch_one_dict(conn, "SELECT * FROM dw_ontology_terms WHERE term_id=?", (term_id,)))
         finally:
-            conn.close()
-    return get_term(term_id)  # type: ignore
+            if own:
+                conn.close()
+    return cast(dict, get_term(term_id)) if own else created
 
 
-def update_term(term_id: str, data: dict) -> dict | None:
-    """更新术语（name/definition/synonyms/owner/tags 任选；重算指纹）。"""
+def update_term(term_id: str, data: dict, *, expected_fingerprint: str | None = None) -> dict | None:
+    """更新术语并重算指纹；可选 expected_fingerprint 在 UPDATE 中原子比较，避免旧页覆盖。"""
     existing = get_term(term_id)
     if not existing:
         return None
+    if expected_fingerprint is not None and existing.get("fingerprint") != expected_fingerprint:
+        raise ValueError("定义已变化，请刷新后重新编辑")
     name = str(data.get("name", existing["name"])).strip()
     definition = str(data.get("definition", existing["definition"])).strip()
     synonyms = parse_synonyms(data.get("synonyms")) if "synonyms" in data else existing["synonyms_list"]
@@ -481,11 +487,12 @@ def update_term(term_id: str, data: dict) -> dict | None:
     with _write_lock:
         conn = _connect()
         try:
-            _exec(
+            updated = _exec(
                 conn,
                 """UPDATE dw_ontology_terms
                    SET name=?, definition=?, synonyms=?, owner=?, tags=?, fingerprint=?, updated_at=?
-                   WHERE term_id=?""",
+                   WHERE term_id=?"""
+                + (" AND fingerprint=?" if expected_fingerprint is not None else ""),
                 (
                     name,
                     definition,
@@ -495,8 +502,12 @@ def update_term(term_id: str, data: dict) -> dict | None:
                     fingerprint,
                     now,
                     term_id,
-                ),
+                )
+                + ((expected_fingerprint,) if expected_fingerprint is not None else ()),
             )
+            if expected_fingerprint is not None and updated.rowcount != 1:
+                conn.rollback()
+                raise ValueError("定义已变化，请刷新后重新编辑")
             conn.commit()
         finally:
             conn.close()

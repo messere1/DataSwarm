@@ -30,11 +30,11 @@ _SOURCE_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$")
 _SECRET_KEEP_SENTINEL = "__KEEP__"
 
 
-_BEHAVIOR_FLAGS = ("auto_enrich", "auto_publish")
+_BEHAVIOR_FLAGS = ("auto_enrich", "auto_publish", "derive_entities")
 
 
 def _behavior_flag(value: Any) -> bool:
-    """config 行为开关（auto_enrich / auto_publish）归一：缺省 True；字符串按 false/0/no/off 语义。
+    """config 行为开关（auto_enrich / auto_publish / derive_entities）归一：缺省 True；字符串按 false/0/no/off 语义。
 
     前端 checkbox 传真 boolean；本产品 API 会被 LLM 驱动，字符串形态也要
     给出确定语义，不能 bool("false")==True 翻车。

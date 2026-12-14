@@ -20,10 +20,19 @@ def visible_assets(*, source_ids: list[str] | None = None, versions: dict | None
     """Published authority only; used by discovery, full-read and L2 completion."""
     from ..semantic.eligibility import resolve
 
-    return [result.view for asset in store.list_assets(status="published")
-            if asset["asset_type"] in {"mapping", "rule"}
-            and (result := resolve(store._workspace(), asset["asset_type"], asset["asset_id"],
-                                   source_ids=source_ids, versions=versions)).eligible]
+    assets = [
+        result.view
+        for asset in store.list_assets(status="published")
+        if asset["asset_type"] in {"mapping", "rule"}
+        and (
+            result := resolve(
+                store._workspace(), asset["asset_type"], asset["asset_id"], source_ids=source_ids, versions=versions
+            )
+        ).eligible
+    ]
+    from ..semantic.workbench import apply_relation_scopes
+
+    return apply_relation_scopes(assets, source_ids)
 
 
 def rules_for_context(

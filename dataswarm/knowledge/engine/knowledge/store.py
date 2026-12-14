@@ -315,8 +315,12 @@ def create_candidate(data: dict[str, Any]) -> dict:
 def clone_candidate(asset_id: str, *, actor: str = "") -> dict:
     """Create a fresh reviewed version without editing the outdated audit row."""
     old = get_asset(asset_id)
-    if not old or old["asset_type"] not in {"mapping", "rule"} or old["status"] != "outdated":
-        raise ValueError("only outdated mappings/rules can be cloned for recovery")
+    if (
+        not old
+        or old["asset_type"] not in {"mapping", "rule", "example"}
+        or old["status"] not in {"outdated", "published"}
+    ):
+        raise ValueError("only published or outdated knowledge can be cloned for revision")
     import copy
 
     data = {key: copy.deepcopy(old[key]) for key in ("asset_type", "title", "content", "scope", "source", "payload")}
@@ -1239,7 +1243,15 @@ def transition(asset_id: str, action: str, *, actor: str = "", resolution: str =
                                       "AND lineage_id=? AND status='published' AND asset_id<>?",
                                       (_workspace(), root, asset_id))
             if sibling:
-                raise ValueError("another version of this lineage is already published")
+                if sibling["asset_id"] != asset.get("supersedes_asset_id"):
+                    raise ValueError("another version of this lineage is already published")
+                _exec(
+                    conn,
+                    "UPDATE dw_business_knowledge SET status='retired',revision=revision+1,updated_at=? "
+                    "WHERE asset_id=? AND workspace_id=? AND status='published'",
+                    (_now(), sibling["asset_id"], _workspace()),
+                )
+                _event(conn, sibling["asset_id"], "superseded", actor, {"replacement_asset_id": asset_id})
             from ..semantic import associations
 
             _exec(conn, "DELETE FROM dw_physical_associations WHERE workspace_id=? AND asset_kind='knowledge' AND asset_id=?",

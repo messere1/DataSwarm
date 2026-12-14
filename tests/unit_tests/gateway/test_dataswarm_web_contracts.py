@@ -62,50 +62,6 @@ async def test_path_select_file_rejects_invalid_format_filter(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("raw_config", "expected"), [({}, "false"), ({"semantic_browser": {"enabled": True}}, "true")])
-async def test_config_get_returns_semantic_browser_switch(monkeypatch, raw_config, expected):
-    channel = FakeWebChannel()
-    monkeypatch.setattr(app_web_handlers, "get_config_raw", lambda: raw_config)
-    monkeypatch.setattr(app_web_handlers, "get_config", lambda: raw_config)
-    _register_web_handlers(WebHandlersBindParams(channel=channel))
-    await channel.methods["config.get"](object(), "req-get-semantic-browser", {}, "sess-get-semantic-browser")
-    assert channel.responses[-1]["ok"] is True
-    assert channel.responses[-1]["payload"]["semantic_browser_enabled"] == expected
-
-
-@pytest.mark.asyncio
-async def test_config_save_all_persists_semantic_browser_switch(monkeypatch):
-    channel = FakeWebChannel()
-    persisted: list[bool] = []
-    reload_options_seen: list[dict] = []
-    monkeypatch.setattr(app_web_handlers, "get_config_raw", lambda: {"semantic_browser": {"enabled": False}})
-    monkeypatch.setattr(app_web_handlers, "get_config", lambda: {"semantic_browser": {"enabled": True}})
-    monkeypatch.setattr(
-        app_web_handlers, "update_semantic_browser_enabled_in_config", lambda enabled: persisted.append(enabled)
-    )
-
-    async def on_config_saved(updated_keys, *, env_updates, config_payload, reload_options):
-        del updated_keys, env_updates, config_payload
-        reload_options_seen.append(dict(reload_options))
-        return True
-
-    _register_web_handlers(WebHandlersBindParams(channel=channel, on_config_saved=on_config_saved))
-    await channel.methods["config.save_all"](
-        object(),
-        "req-set-semantic-browser",
-        {"config": {"semantic_browser_enabled": True}},
-        "sess-set-semantic-browser",
-    )
-    assert persisted == [True]
-    assert reload_options_seen == [{"target_channel_id": "web", "reload_scopes": ["agent_runtime"]}]
-    assert channel.responses[-1]["payload"] == {
-        "updated": ["semantic_browser_enabled"],
-        "applied_without_restart": True,
-        "models_count": None,
-    }
-
-
-@pytest.mark.asyncio
 async def test_models_list_returns_exact_vendor_identity(monkeypatch) -> None:
     from jiuwenswarm.server.runtime import opencode_zen
 

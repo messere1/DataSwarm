@@ -6,7 +6,7 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/knowledge/engine/knowledge/{documents,document_cleaning,extraction_admission,pdf_bounded_parser}.py` 及 `knowledge/` 其余模块 |
-| 最近一次修订日期 | 2026-12-01 |
+| 最近一次修订日期 | 2026-12-14 |
 | 关联 feature | （暂无） |
 
 ## 范围 / 边界
@@ -37,6 +37,7 @@
 - `knowledge/extraction_admission.py`：初始分批与成本准入、HMAC 指纹。
 - `knowledge/pdf_bounded_parser.py`：独立进程有界 PDF 解析。
 - 文档 HTTP 入口：显式 workspace、上限校验、上传历史按空间存储。
+- `knowledge/schema_candidates.py`：从数据结构派生候选，不调用模型。按列生成时间维度、业务维度术语候选；像业务对象的表（有标识列，除标识和技术列之外至少一列有业务含义，表名不像临时、备份、日志或归档表）另生成一条绑定到整张表的候选（`rule=entity`，来源只有表）。数据源配置 `derive_entities` 控制是否派生，默认开启。模型在同一次逐表调用里为它命名并给出定义；没有定义的候选保留模板原文，不自动发布。
 
 ## 数据结构 / 状态机
 
@@ -44,6 +45,8 @@
 - checkpoint：按顶层批次保存候选 ID 与错误；重跑保留候选、重置本轮错误。
 - 准入结果：`allowed` / `confirmation_required(409)` / `extraction_scope_too_large`。
 - 处理指纹：含清洗策略版本。
+- 表级实体候选：待审核 → 模型给出定义且没有歧义时自动发布，或经人工评审发布；没有定义的停留在待审核。发布后的术语在本体工作台中读取为实体（S05）。
+- 个人版手工知识修订：published/outdated 的规则、映射、示例可 clone 新 candidate，原定义不可变；新候选通过现有门禁后同事务退役明确 supersedes 的生效版本，避免先停用旧版本导致空档。IN/NOT IN 条件要求非空数组，其他比较要求标量。工作台保存范围与 payload 使用同一知识更新边界。
 
 ## 与其它 spec 的关系
 

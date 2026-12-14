@@ -6,8 +6,8 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `dataswarm/knowledge/engine/{semantic,metrics,glossary}`、`metrics/{store,versioning,semantic_link}` |
-| 最近一次修订日期 | 2026-12-10 |
-| 关联 feature | （暂无） |
+| 最近一次修订日期 | 2026-12-14 |
+| 关联 feature | F_07_ontology-workbench.md |
 
 ## 范围 / 边界
 
@@ -27,11 +27,24 @@
 8. `semantic/eligibility.py` 是候选到新模型材料的元库资格边界；知识 `selection.visible_assets/rules_for_context/resolve_for_plan` 回元库读取当前正文和物理投影，`analysis/service.build_context` 及 `fetch_service._public_context` 在最终组包再次核验，拒绝身份与原因记 `warnings`。
 9. 指标词法/向量/图候选与专业通路复用 `store.published_revision*`，release 限定召回**不能回退到历史 published 修订**。
 10. `glossary/db.py` 保留失去物理关联的 active 概念，`scope` 与 `scope_json` 统一投影有效目标；手工停用/退役仍生效。
-11. 知识恢复通过 `POST /api/dataagent/knowledge/assets/{id}/clone-candidate` 创建新 candidate，记录 `lineage_id/version_no/supersedes_asset_id`；原 `outdated` 行**不可原地编辑**；返回仍引用旧 ID 的知识供人工确认，不自动改写。
+11. 知识修订通过 `clone-candidate` 从 published/outdated 规则、映射或示例创建 candidate，记录 `lineage_id/version_no/supersedes_asset_id`；原行正文不可原地编辑。同 lineage 发布仅能原子替换其明确 supersedes 的当前版本，其余并发旧候选拒绝。工作台视图/手动关系按 lineage 解析当前已发布引用，原知识 scope 审计不自动改写。
 12. mapping 必须唯一解析并钉定当前源代际与已发布快照中的真实表列；`dimensions` 不能代替物理目标；typed 字段仍需落在审核范围。
 13. 存量升级脚本 `scripts/dw-ops/migrate_semantic_availability.py --db-ref <元库引用>` 幂等补 lineage 字段/回填 v1，并将无物理目标的历史 published mapping 标 `outdated`；运行前须备份与授权。
 
 ## 接口契约
+
+### 本体工作台
+
+`semantic/workbench*` 提供工作空间内目录、实体结构、业务关系与领域视图读写；入口 `/api/dataagent/semantic/workbench`。实体复用 `term:<term_id>`，定义仍由术语库维护；属性与映射附加于该身份。保存比较修订号，物理配置钉定源代际与快照，读取不回退历史绑定。视图仅保存成员 ID 和布局，不形成定义或召回范围。业务连线仅参与已声明语义消费，不自动授权 SQL join。
+
+- 绑定到整张表且没有绑定到具体列的术语，代表这张表对应的业务对象：`GET workbench` 把它报告为 `entity`，并按当前快照派生结构（`details.entity.derived=true`、`revision=0`，属性取表的全部列，映射指向该表）。派生结构不写入 `dw_ontology_workbench`，不进入分析使用的实体种子；在工作台保存后才成为正式的实体结构；保存之前不能使用来源数据预览，预览只按已保存的映射读取。已有保存结构的实体以保存内容为准；绑定的表不在当前快照里时仍按术语返回。
+- `GET workbench` 返回当前业务目录、关系、物理表列选项和领域视图；不执行模型、业务 SQL 或新采样。`POST workbench` 通过 `action` 明确创建知识、保存定义/实体/关系/视图、创建知识修订或启用知识。
+- 实体结构和视图/手动关系使用 `revision` 比较保存，冲突返回 409；定义修改比较术语 `fingerprint`。新建实体和术语定义同事务落库，结构和术语物理范围同事务保存。重复创建同名领域视图或两端与名称都相同的手动关系按重名拒绝（400），不按修订冲突处理。
+- 映射保存锁定当前源，核对 `binding_generation/current_snapshot_id/enabled`，校验表内标识列、属性列类型、粒度与依据。切换来源清除旧列选择；旧映射读侧标 `stale`，不展示旧画像或作为物理召回入口。
+- 指标仍由现有指标编辑器管理。规则/值映射/示例创建为 candidate，工作台“启用”复用知识发布门禁；不新增组织审批人。
+- 关系类型 business/measures/applies/explains/related 校验端点类型；实体业务关系可保存 1–8 组物理字段及其当前源代际/快照。关系保存重检两端实体修订和源指针，变化拒绝；读侧标记配置失效。关系配置仅提供语义资料，不自动变为执行 join。`relation_types` 各类型带 `consumption` 使用说明；手动 measures 关系进入术语直达判定，问题明确提到该知识且只对应这一个已发布指标时直接采用该指标。
+- `remove-view/remove-relation` 比较当前修订并与移除事件同事务提交，只允许领域视图和手动关系；派生关系回所属定义维护。实体属性移除通过完整结构保存，物理字段不删除。
+- `POST workbench action=history` 读取最近追加事件（不含图投影同步；工作空间级列表中每条关系变化只出现一次，知识事件带 `title`）；`preview` 在显式动作下经 `datasource.access.read` 按保存映射读取最多 10 行、20 个非敏感列，读取后再检源/快照/敏感范围；`inspect-usage` 使用真实 `analysis.service.build_context` 返回召回材料，另带 `route_reasons`、`shortcut`，`metrics` 含术语直达已选的指标，不执行业务查询或生成答案。
 
 - 导入：`metrics/api_v2.py` → `versioning/ossie_import.py` → `metrics/import_sources.py`。
 - 发布：`versioning/publish.py`（校验 + 提交前锁定/复核）+ `metrics/semantic_link/core.py`（校验全部必需绑定）。

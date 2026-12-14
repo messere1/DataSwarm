@@ -44,7 +44,8 @@ def _prepare(monkeypatch, tmp_path) -> tuple[str, str]:
     monkeypatch.setattr(
         schema_enrichment,
         "_source_flags",
-        lambda *_args, **_kwargs: {"auto_enrich": True, "auto_publish": False},
+        # 本文件验证列级候选的深化机制；表级实体候选由 test_schema_enrichment 的专门用例覆盖
+        lambda *_args, **_kwargs: {"auto_enrich": True, "auto_publish": False, "derive_entities": False},
     )
     monkeypatch.setattr(
         store,

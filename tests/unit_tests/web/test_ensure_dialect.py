@@ -31,7 +31,8 @@ REPO_DDL = REPO_SCHEMA / "ddl"
 # semantic_refs，真相源在 dw_semantic_snapshots）→ 31
 # 2026-12-03：数据开发删除（任务、工作流、实例、分层登记、血缘、计划共 10 张表）→ 32
 # 2026-12-08：新增 dw_knowledge_derivation_jobs（知识派生任务状态）→ 33
-BASELINE_TABLE_COUNT = 33  # Analysis runtime + multi-source + knowledge extraction tables.
+# 2026-12-10：新增 dw_ontology_workbench（本体工作台的实体结构、手动关系与领域视图）→ 34
+BASELINE_TABLE_COUNT = 34  # Analysis runtime + multi-source + knowledge extraction tables.
 
 
 def _copy_dialect(dst: Path, *patterns: str) -> None:

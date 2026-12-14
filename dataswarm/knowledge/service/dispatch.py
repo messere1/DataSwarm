@@ -170,8 +170,7 @@ def _with_workspace(handler, parsed, dispatch) -> None:
             return
         dispatch(handler, parsed)
         return
-    context = workspace_context.resolve(workspace_id)
-    token = workspace_context.set_current(context.workspace_id)
+    token = workspace_context.set_current(workspace_id)
     try:
         dispatch(handler, parsed)
     finally:

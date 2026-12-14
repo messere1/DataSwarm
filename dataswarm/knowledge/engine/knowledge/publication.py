@@ -17,8 +17,11 @@ def validate_publication(asset: dict) -> None:
     if source.get("origin") == "schema_auto":
         # Schema-derived candidates carry no document evidence; their provenance
         # is the schema element itself (table + column, kept in source.schema).
+        # A table-level candidate (rule=entity) is provenanced by its table alone.
         schema_meta = source.get("schema") or {}
-        if not str(schema_meta.get("table") or "").strip() or not str(schema_meta.get("column") or "").strip():
+        table = str(schema_meta.get("table") or "").strip()
+        column = str(schema_meta.get("column") or "").strip()
+        if not table or (not column and schema_meta.get("rule") != "entity"):
             raise ValueError("schema-derived knowledge requires its source table and column")
     elif source.get("origin") == "manual":
         # Manually entered knowledge: the reviewer IS the provenance (approve
