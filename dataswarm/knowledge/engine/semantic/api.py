@@ -22,6 +22,11 @@ def _split(path: str) -> list[str]:
 def handle_get(handler, parsed) -> None:
     parts = _split(parsed.path)
     try:
+        if len(parts) == 2 and parts[1] == "workbench":
+            from .workbench import read
+
+            handler._write_json(200, read())
+            return
         if len(parts) == 2 and parts[1] == "browse":
             from .browser import browse
 
@@ -113,6 +118,17 @@ def handle_post(handler, parsed) -> None:
         handler._write_json(400, {"error": "invalid_json"})
         return
     try:
+        if len(parts) == 2 and parts[1] == "workbench":
+            from .workbench import mutate
+            from .workbench_store import RevisionConflict
+
+            try:
+                from .browser import sanitize
+
+                handler._write_json(200, sanitize(mutate(body)))
+            except RevisionConflict as exc:
+                handler._write_json(409, {"error": "revision_conflict", "detail": str(exc)})
+            return
         if len(parts) == 2 and parts[1] == "field-context":
             handler._write_json(200, service.field_context(body))
             return

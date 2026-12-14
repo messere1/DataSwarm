@@ -650,17 +650,17 @@ def _run_inner(workspace_id: str, db_ref: str, source_id: str) -> None:
         verdict_failed=[],
         error="",
     )
-    # L1：正则派生（瞬时、幂等——新表补齐，已有指纹跳过）
+    # L1：正则派生（瞬时、幂等——新表补齐，已有指纹跳过）；表级实体候选跟随数据源开关
     from .schema_candidates import derive_candidates
 
-    derive_candidates(ref, source_id=source_id)
+    flags = _source_flags(workspace_id, ref, source_id)
+    derive_candidates(ref, source_id=source_id, table_entities=flags.get("derive_entities", True))
     lifecycle.check()
     # L2：LLM 深化（蒸馏通道；只碰未被人工动过的候选）
     from .extraction_llm import build_default_provider
 
     provider = build_default_provider()
 
-    flags = _source_flags(workspace_id, ref, source_id)
     # 深化开关关：只保留 L1 正则派生，候选保留「疑似…」原文案留人工评审（不调 LLM）
     groups = _pending_tables(lifecycle.source_key(ref)) if flags["auto_enrich"] else {}
     auto_publish = flags["auto_publish"]
@@ -884,6 +884,14 @@ def _prompt_lines(
     lines = []
     for column in columns:
         original = str(column["column"])
+        if column.get("table_entity"):
+            context = ""
+            if column.get("comment"):
+                context += f" — source comment: {column['comment']}"
+            if column.get("table_context"):
+                context += " — table context: " + json.dumps(column["table_context"], ensure_ascii=False, default=str)
+            lines.append(f"- {original} [TABLE]{context}")
+            continue
         name = original
         if name_limit is not None and len(name) > name_limit:
             name = name[: max(0, name_limit - 3)] + "..."
@@ -939,9 +947,16 @@ def _build_prompt(table: str, columns: list[dict], samples: dict[str, list[str]]
         "Leave synonyms empty: unqualified aliases are unsafe in the global glossary namespace. "
         "metric_hint: only for numeric columns that plausibly aggregate, "
         "e.g. 'SUM(order_count)，按天聚合，过滤条件与口径需人工确认'; empty otherwise. "
-        "Output ONLY JSON.\n"
-        f"Table: {table}\nColumns:\n"
     )
+    if any(column.get("table_entity") for column in columns):
+        header += (
+            "A line marked [TABLE] stands for the table itself, not for a column. "
+            "Decide whether the rows of this table are business objects worth naming, such as a customer, "
+            "an order or a contract. If they are, give that object's zh_name and a definition of what one "
+            "row represents; if the table is only plumbing (a staging copy, a pure link table, a log), "
+            "omit that line from the output. "
+        )
+    header += "Output ONLY JSON.\n" f"Table: {table}\nColumns:\n"
     footer = "\nJSON schema:\n" + json.dumps(EnrichmentResult.model_json_schema(), ensure_ascii=False)
 
     def assemble(lines: list[str], *, truncated: bool) -> str:
@@ -1000,13 +1015,19 @@ def _enrich_table(provider, db_ref: str, table: str, assets: list[dict]) -> list
         深化实际应用了定义的候选 asset_id 列表（自动发布的消费面）；
         被 LLM 跳过、保留 L1「疑似…需人工确认」模板文案的不在其中。
     """
-    columns = [
-        {
-            "column": str((asset["source"].get("schema") or {}).get("column") or asset["title"]),
-            "column_type": str((asset["source"].get("schema") or {}).get("column_type") or ""),
+    columns: list[dict[str, Any]] = []
+    for asset in assets:
+        schema = asset["source"].get("schema") or {}
+        entry: dict[str, Any] = {
+            "column": str(schema.get("column") or asset["title"]),
+            "column_type": str(schema.get("column_type") or ""),
         }
-        for asset in assets
-    ]
+        if schema.get("column"):
+            columns.append(entry)
+        else:
+            # 表级实体候选代表整张表而不是一列；排在最前，提示词超长时不会被截掉
+            entry["table_entity"] = True
+            columns.insert(0, entry)
     # Prefer the existing sampled snapshot; it already applies sensitive-column exclusions.
     samples: dict[str, list[str]] = {}
     source_ids = {sid for asset in assets for sid in asset.get("scope", {}).get("source_ids", [])}
@@ -1020,6 +1041,12 @@ def _enrich_table(provider, db_ref: str, table: str, assets: list[dict]) -> list
         if physical is None:
             continue
         for item in columns:
+            if item.get("table_entity"):
+                # 表级候选没有对应的列，把表注释和表间关系作为它的依据
+                item["comment"] = physical.comment
+                item["table_context"] = {
+                    "relationships": [j.node_id for j in snapshot.joins if physical.node_id in {j.left_table_id, j.right_table_id}][:8]
+                }
             column = next((c for c in physical.columns if c.name == item["column"]), None)
             if column is None:
                 continue
@@ -1042,11 +1069,18 @@ def _enrich_table(provider, db_ref: str, table: str, assets: list[dict]) -> list
         temperature=0,
         max_retries=max(1, int(allowance)),
     )
-    by_column = {item.column: item for item in result.columns}
+    # 列按模型回写的名称对应。表级候选按位置对应：每张表最多只有一行代表整张表，
+    # 不属于任何已知列的结果就是它。模型回写这一行的名称并不稳定（可能带 [TABLE]
+    # 标记、只写标记或只写表名），不能靠名称来识别。
+    column_keys = {str(entry["column"]) for entry in columns if not entry.get("table_entity")}
+    has_table_entity = any(entry.get("table_entity") for entry in columns)
+    by_column = {item.column: item for item in result.columns if item.column in column_keys}
+    table_results = [item for item in result.columns if item.column not in column_keys] if has_table_entity else []
     applied: list[str] = []
     for asset in assets:
-        column = str((asset["source"].get("schema") or {}).get("column") or asset["title"])
-        enriched = by_column.get(column)
+        schema = asset["source"].get("schema") or {}
+        column = str(schema.get("column") or asset["title"])
+        enriched = by_column.get(column) if schema.get("column") else (table_results[0] if table_results else None)
         source = dict(asset["source"])
         # 该列的采样值随深化落库：判定（judge_instance_evidence 读 source.samples）
         # 与评审对比视图同源，缺了样例的字段对比只剩限定名/类型，没有判断增量
@@ -1084,7 +1118,7 @@ def _enrich_table(provider, db_ref: str, table: str, assets: list[dict]) -> list
     return applied
 
 
-_BEHAVIOR_FLAGS = ("auto_enrich", "auto_publish")
+_BEHAVIOR_FLAGS = ("auto_enrich", "auto_publish", "derive_entities")
 
 
 def _source_flags(workspace_id: str, db_ref: str, source_id: str) -> dict[str, bool]:

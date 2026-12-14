@@ -189,3 +189,82 @@ def test_binding_trigger_glue(monkeypatch):
     monkeypatch.setattr(se, "submit", _capture)
     assert ds_service._trigger_schema_derivation("mysql://biz", "src-1", "ws-1") == {"status": "queued"}
     assert calls == [("ws-1", "mysql://biz", "src-1")]
+
+
+_ENTITY_TABLES = {
+    "orders": [
+        {"name": "order_id", "type": "BIGINT", "pk": True},
+        {"name": "order_status", "type": "VARCHAR(32)", "pk": False},
+        {"name": "order_dt", "type": "VARCHAR(16)", "pk": False},
+    ],
+    # 备份表：结构与订单表相同，也不派生实体
+    "orders_bak": [
+        {"name": "order_id", "type": "BIGINT", "pk": True},
+        {"name": "order_status", "type": "VARCHAR(32)", "pk": False},
+        {"name": "order_dt", "type": "VARCHAR(16)", "pk": False},
+    ],
+    # 只有标识列的关联表：没有任何有业务含义的属性
+    "order_product": [
+        {"name": "order_id", "type": "BIGINT", "pk": True},
+        {"name": "product_id", "type": "BIGINT", "pk": False},
+    ],
+    # 只有编号和名称的字典表：仍是一个业务对象
+    "genre": [
+        {"name": "genre_id", "type": "BIGINT", "pk": True},
+        {"name": "name", "type": "VARCHAR(120)", "pk": False},
+    ],
+}
+
+
+def _entity_db(monkeypatch):
+    from dataswarm.knowledge.engine.common import db as dataagent_db
+
+    fake = SimpleNamespace(
+        tables=lambda _ref: {"tables": list(_ENTITY_TABLES)},
+        schema=lambda _ref, table: {"table": table, "columns": _ENTITY_TABLES[table]},
+    )
+    monkeypatch.setattr(dataagent_db, "db_connector", fake)
+
+
+def test_table_entities_are_derived_only_where_justified(monkeypatch, tmp_path):
+    """表级实体按需派生：像业务对象的表才派生，备份表和只有标识列的关联表不派生。"""
+    _prepare(monkeypatch, tmp_path)
+    _entity_db(monkeypatch)
+    # 直接调用派生函数的既有用法保持不变：默认不派生实体
+    assert derive_candidates("mysql://biz", source_id="src-1")["entity_candidates"] == 0
+
+    first = derive_candidates("mysql://biz", source_id="src-1", table_entities=True)
+    entities = {c["source"]["schema"]["table"]: c for c in first["created"] if c["source"]["schema"]["rule"] == "entity"}
+    assert sorted(entities) == ["genre", "orders"]
+    assert sorted(first["entity_skipped_tables"]) == ["order_product", "orders_bak"]
+    entity = entities["orders"]
+    assert first["entity_candidates"] == 2
+    assert entity["asset_type"] == "term"
+    assert entity["title"] == "src-1.orders"
+    assert entity["scope"] == {"table_ids": ["orders"], "source_ids": ["src-1"]}
+    assert entity["source"]["schema"]["column"] == ""
+    assert entity["source"]["origin"] == "schema_auto"
+    assert entity["content"].startswith("疑似业务实体（schema 推断）：orders")
+    assert entity["conflicts"] == []
+
+    # 重复派生不重建实体候选
+    second = derive_candidates("mysql://biz", source_id="src-1", table_entities=True)
+    assert second["entity_candidates"] == 0 and second["created_count"] == 0
+    assert sorted(second["entity_skipped_tables"]) == ["order_product", "orders_bak"]
+
+
+def test_table_entity_passes_publication_by_its_table_alone(monkeypatch, tmp_path):
+    """表级候选没有来源列，凭来源表通过发布校验；完全没有来源表的仍然被拒绝。"""
+    _prepare(monkeypatch, tmp_path)
+    _entity_db(monkeypatch)
+    result = derive_candidates("mysql://biz", source_id="src-1", table_entities=True)
+    entity = next(c for c in result["created"] if c["source"]["schema"]["rule"] == "entity")
+    store.update_candidate(entity["asset_id"], {"source": {**entity["source"], "alignment_ref": "term:t1"}})
+    validate_publication(store.get_asset(entity["asset_id"]))
+
+    broken = store.create_candidate(
+        {"asset_type": "term", "title": "ghost-table", "content": "c", "scope": {},
+         "source": {"origin": "schema_auto", "schema": {"rule": "entity"}}}
+    )
+    with pytest.raises(ValueError, match="source table and column"):
+        validate_publication(broken)

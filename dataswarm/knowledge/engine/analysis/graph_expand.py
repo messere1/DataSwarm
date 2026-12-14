@@ -162,9 +162,49 @@ def expand(
         column_ids += [hit.entity_id for hit in expansion.columns]
         table_ids += list(expansion.tables)
 
+    # Explicit entity mappings seed the existing physical expansion, never a new join.
+    if term_ids:
+        from ..semantic.workbench import entity_seeds
+
+        try:
+            for reference in entity_seeds(term_ids, snapshots, source_ids):
+                _add_column_candidate(expansion, snapshots, reference, "ontology:entity_mapping")
+            column_ids += [hit.entity_id for hit in expansion.columns if hit.entity_id not in column_ids]
+            table_ids += [ref for ref in expansion.tables if ref not in table_ids]
+        except Exception as exc:  # noqa: BLE001 — optional modeling must not break base recall
+            expansion.warnings.append(f"ontology_expansion_unavailable:{type(exc).__name__}")
+
+    # Workspace-authored measures edges are part of metric discovery even when
+    # the external graph projection is absent. Authority remains the metric store.
+    manual_metrics = []
+    if term_ids or metric_keys:
+        from ..semantic.workbench import relation_seeds
+
+        try:
+            links = relation_seeds(
+                term_ids, metric_keys, workspace_id, source_ids if source_ids is not None else list(snapshots)
+            )
+            for link in links["metrics"]:
+                _add_metric_candidate(
+                    expansion, workspace_id, link["metric_key"], f"{GRAPH_MEASURES_PREFIX}:{link['term_id']}"
+                )
+                manual_metrics.append(link["metric_key"])
+            for term in links["terms"]:
+                if term not in expansion.terms:
+                    expansion.terms.append(term)
+            metric_keys += [key for key in manual_metrics if key not in metric_keys]
+        except Exception as exc:  # noqa: BLE001 — preserve existing recall with explicit missing modeling context
+            expansion.warnings.append(f"ontology_relations_unavailable:{type(exc).__name__}")
+
     # ---- 跨层边：图读优先，元数据库推导一等回退 ----
     cross: dict[str, list[dict[str, Any]]] = _cross_edges(
         workspace_id, term_ids, metric_keys, column_ids, expansion)
+    if manual_metrics:
+        # Newly authored links must work before external metric projections catch
+        # up. Bindings are still read from the metric authority, then snapshot checked.
+        current_links = _cross_edges_from_metadata(workspace_id, [], manual_metrics, [])
+        for key in ("metric_to_terms", "metric_to_columns"):
+            cross.setdefault(key, []).extend(link for link in current_links[key] if link not in cross.get(key, []))
     # 列/表入口 → 指标（usesColumn/usesTable 反查）
     for source_id, edge_type in cross.get("column_to_metrics", []):
         _add_metric_candidate(expansion, workspace_id, source_id,
@@ -191,7 +231,7 @@ def expand(
     # ---- schema 内横向扩展（快照真相源）：同表列 + 维值所属列 + join 对端 ----
     seed_columns = column_ids + value_column_ids
     seed_tables = list(table_ids)
-    if seed_bound_columns or expansion.knowledge_assets:
+    if seed_bound_columns or expansion.knowledge_assets or manual_metrics:
         # 短路路径：指标绑定带出的列/表即 scope 种子（无 schema 直发命中可用）
         seed_columns += [hit.entity_id for hit in expansion.columns]
         seed_tables += list(expansion.tables)

@@ -59,7 +59,7 @@ def _prepare(monkeypatch, tmp_path: Path):
                 _exec(conn, "INSERT INTO dw_datasources "
                       "(source_id,workspace_id,physical_key,source_type,config,db_ref,created_at,updated_at) "
                       "VALUES (?,?,?,?,?,?,?,?)",
-                      (source_id, "ws-test", lifecycle.source_key(db_ref), "mysql", "{}", db_ref, "now", "now"))
+                (source_id, "ws-test", lifecycle.source_key(db_ref), "mysql", "{}", db_ref, "now", "now"))
                 conn.commit()
         finally:
             conn.close()
@@ -80,6 +80,14 @@ def _prepare(monkeypatch, tmp_path: Path):
 
     ensure_system_schema(f"sqlite://{db_path}")
     monkeypatch.setattr(store, "_workspace", lambda: "ws-test")
+    # 默认关闭表级实体派生：本文件的用例验证列级候选的深化与发布机制，
+    # 表级实体候选由 test_table_entity_* 用例单独开启覆盖
+    real_flags = schema_enrichment._source_flags
+    monkeypatch.setattr(
+        schema_enrichment,
+        "_source_flags",
+        lambda *args, **kwargs: {**real_flags(*args, **kwargs), "derive_entities": False},
+    )
     # 后台线程无请求上下文：绕过真实 workspace 注册表
     monkeypatch.setattr("dataswarm.knowledge.engine.common.workspace_context.set_current", lambda _wid: None)
     monkeypatch.setattr("dataswarm.knowledge.engine.common.workspace_context.reset", lambda _token: None)
@@ -192,6 +200,83 @@ def test_registered_source_derives_without_default_binding(monkeypatch, tmp_path
         assert workspace_context.resolve("ws-test").business_db_ref == ""
     finally:
         workspace_context.reset(token)
+
+
+def _entity_flags(*_args, **_kwargs):
+    return {"auto_enrich": True, "auto_publish": False, "derive_entities": True}
+
+
+@pytest.mark.parametrize("echoed", ["src-1.orders", "src-1.orders [TABLE]", "orders [table]", "[TABLE]"])
+def test_table_entity_is_named_by_the_model_in_the_same_call(monkeypatch, tmp_path, echoed):
+    """表级实体候选与列级候选在同一次模型调用里深化：提示词标明它代表整张表，名称和定义取自模型。
+
+    模型回写这一行的名称并不稳定：可能带 [TABLE] 标记、只写标记或只写表名。表级结果
+    按位置对应（不属于任何已知列的结果），不依赖回写的名称。
+    """
+    _prepare(monkeypatch, tmp_path)
+    monkeypatch.setattr(schema_enrichment, "_source_flags", _entity_flags)
+    provider = FakeProvider(
+        [
+            EnrichmentResult(
+                columns=[
+                    EnrichedColumn(column=echoed, definition="一笔客户交易请求，每行一张订单", zh_name="订单"),
+                    EnrichedColumn(column="order_status", definition="订单履约生命周期状态", zh_name="订单状态"),
+                    EnrichedColumn(column="customer_name", definition="下单客户姓名"),
+                    EnrichedColumn(column="refund_reason", definition="退款原因"),
+                ]
+            )
+        ]
+    )
+    _patch_provider(monkeypatch, provider)
+
+    assert schema_enrichment.submit("ws-test", db_ref="mysql://biz", source_id="src-1") == {"status": "queued"}
+    job = _wait_job()
+    assert job["status"] == "complete", job
+
+    prompt = provider.prompts[0]
+    # 表级候选排在列清单最前并带专门说明，不会被当成一个同名的列
+    assert "- src-1.orders [TABLE]" in prompt
+    assert "A line marked [TABLE] stands for the table itself" in prompt
+    assert prompt.index("[TABLE]") < prompt.index("- order_status")
+
+    assets = {a["source"]["schema"]["column"]: a for a in store.list_assets()}
+    assert len(assets) == 5
+    entity = assets[""]
+    assert entity["title"] == "订单"
+    assert entity["content"] == "一笔客户交易请求，每行一张订单"
+    assert entity["source"]["schema"]["rule"] == "entity"
+    assert entity["scope"] == {"table_ids": ["orders"], "source_ids": ["src-1"]}
+    assert assets["order_status"]["title"] == "订单状态"
+
+
+def test_table_entity_without_a_model_definition_keeps_its_template(monkeypatch, tmp_path):
+    """模型没有为这张表给出定义：表级候选保留模板原文，没有任何被深化或被发布的痕迹。"""
+    _prepare(monkeypatch, tmp_path)
+    monkeypatch.setattr(schema_enrichment, "_source_flags", _entity_flags)
+    provider = FakeProvider(
+        [
+            EnrichmentResult(
+                columns=[
+                    EnrichedColumn(column="order_status", definition="订单履约生命周期状态", zh_name="订单状态"),
+                    EnrichedColumn(column="customer_name", definition="下单客户姓名"),
+                    EnrichedColumn(column="refund_reason", definition="退款原因"),
+                ]
+            )
+        ]
+    )
+    _patch_provider(monkeypatch, provider)
+
+    schema_enrichment.submit("ws-test", db_ref="mysql://biz", source_id="src-1")
+    job = _wait_job()
+    assert job["status"] == "complete", job
+
+    assets = {a["source"]["schema"]["column"]: a for a in store.list_assets()}
+    entity = assets[""]
+    assert entity["status"] == "candidate"
+    assert entity["title"] == "src-1.orders"
+    assert entity["content"].startswith("疑似业务实体（schema 推断）：")
+    # 标记为已处理，重试时不会反复送审
+    assert entity["source"]["enriched"]
 
 
 @pytest.mark.parametrize("business_db_ref", ["", "sqlite:///A.db"])

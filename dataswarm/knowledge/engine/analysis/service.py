@@ -61,6 +61,13 @@ def build_context(
                              result.get("packs", {}), source_ids=source_ids)
     result.setdefault("warnings", []).extend(f"eligibility_rejected:{item['kind']}:{item['id']}:{item['reason']}" for item in rejected)
     result["materials"] = material_views(result.get("packs", {}))
+    from ..semantic.workbench import attach_context
+
+    try:
+        attach_context(result, source_ids)
+    except Exception as exc:  # noqa: BLE001 — optional ontology context keeps base analysis available
+        logger.warning("Ontology context unavailable: %s", type(exc).__name__)
+        result.setdefault("warnings", []).append(f"ontology_context_unavailable:{type(exc).__name__}")
     attach(result)
     from .contracts import MaterialPack
 

@@ -39,5 +39,13 @@ def validate(kind: str, value: object) -> dict:
         parsed = RulePayload.model_validate(value)
         if parsed.mode == "fixed_filter" and (not parsed.field or not parsed.operator or parsed.value is None):
             raise ValueError("fixed_filter needs an actual field, operator and value")
+        if (
+            parsed.mode == "fixed_filter"
+            and parsed.operator in {"IN", "NOT IN"}
+            and (not isinstance(parsed.value, list) or not parsed.value)
+        ):
+            raise ValueError("IN/NOT IN requires a nonempty value array")
+        if parsed.mode == "fixed_filter" and parsed.operator not in {"IN", "NOT IN"} and isinstance(parsed.value, list):
+            raise ValueError("scalar comparison requires a scalar value")
         return parsed.model_dump()
     raise ValueError("typed payload is supported only for mappings and rules")

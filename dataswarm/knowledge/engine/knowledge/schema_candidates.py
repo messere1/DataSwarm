@@ -8,6 +8,12 @@
 指标候选派生于 2026-11-02 关闭（指标建模统一走指标系统，抽取链只产术语/
 规则/映射/示例），数值列不再生成候选。
 
+表级实体候选（2026-12-14）：不是每张表都派生。一张表是否代表业务对象由
+``_is_table_entity`` 判断——有标识列、除标识和技术列之外至少一列有业务含义、
+表名不像临时/备份/日志表；满足才为这张表派生一条绑定到整张表的术语候选
+（``rule='entity'``，``schema.column`` 留空）。它是否真的成为实体，最终由模型
+深化和发布评审决定；没有定义、没有发布的候选不会出现在本体工作台的实体里。
+
 设计纪律：
 - 纯规则、零 LLM、零网络副作用（除读 schema 反射外）
 - 产出统一 ``origin='schema_auto'`` + 低置信（0.4），只进候选区，
@@ -43,11 +49,20 @@ _TECH_RE = re.compile(
 
 _TERM_PER_TABLE_CAP = 20
 
+# 表级实体候选：只有像业务对象的表才派生，见 _is_table_entity
+_TABLE_ENTITY_MARK = "<table>"  # 指纹里代替列名，与列级候选互不冲突
+_TABLE_ENTITY_MIN_ATTRIBUTES = 1  # 只有标识列的纯关联表不派生
+# 明显不是业务对象的表：临时、备份、日志、审计、归档、快照
+_TABLE_SKIP_RE = re.compile(r"(^|_)(tmp|temp|bak|backup|log|logs|audit|archive|snapshot)s?(_|\d|$)", re.IGNORECASE)
+# 标识列：主键之外的名称信号，部分数据源不上报主键
+_IDENTITY_RE = re.compile(r"(^id$|_id$|_key$|_no$|_code$)", re.IGNORECASE)
+
 # L1 正则派生的候选文案模板前缀（与 _classify 的两处生成点保持单一真相源）：
 # 深化被 LLM 跳过的列保留该原文案，发布判断（自动发布消费面 / 孤儿补判定）
 # 据此把它们排除在机器发布之外。
 _TIME_TEMPLATE_PREFIX = "疑似时间维度（schema 推断）："
 _DIMENSION_TEMPLATE_PREFIX = "疑似业务维度（schema 推断）："
+_ENTITY_TEMPLATE_PREFIX = "疑似业务实体（schema 推断）："
 
 
 def _base_type(ctype: str) -> str:
@@ -122,25 +137,99 @@ def _classify(table: str, column: dict, db_type: str | tuple[str, ...]) -> dict 
 
 
 def is_l1_template(content: str) -> bool:
-    """候选内容是否仍是 L1 正则派生的模板原文（深化被 LLM 跳过的列）。"""
-    return str(content or "").startswith((_TIME_TEMPLATE_PREFIX, _DIMENSION_TEMPLATE_PREFIX))
+    """候选内容是否仍是 L1 正则派生的模板原文（深化被 LLM 跳过的列或表）。"""
+    return str(content or "").startswith(
+        (_TIME_TEMPLATE_PREFIX, _DIMENSION_TEMPLATE_PREFIX, _ENTITY_TEMPLATE_PREFIX)
+    )
+
+
+def _is_table_entity(table: str, columns: list[dict]) -> bool:
+    """判断一张表是否值得派生表级实体候选。
+
+    业务对象的每一行有稳定的身份，并带有有业务含义的属性。只有标识列的纯关联表，
+    以及临时、备份、日志类的表不派生。
+
+    Args:
+        table: 物理表名。
+        columns: 表的列定义；每列至少含 ``name``，可以含 ``pk``。
+
+    Returns:
+        值得派生实体候选时为 True。
+    """
+    if _TABLE_SKIP_RE.search(table):
+        return False
+    named = [str(column.get("name") or "").strip() for column in columns]
+    if not any(column.get("pk") or _IDENTITY_RE.search(name) for column, name in zip(columns, named)):
+        return False
+    attributes = sum(
+        1
+        for column, name in zip(columns, named)
+        if name and not column.get("pk") and not _TECH_RE.search(name)
+    )
+    return attributes >= _TABLE_ENTITY_MIN_ATTRIBUTES
+
+
+def _table_entity_candidate(
+    db_ref: str, table: str, source_id: str, identity: str, fingerprint: str
+) -> dict:
+    """为一张像业务对象的表创建绑定到整张表的术语候选。"""
+    from dataswarm.knowledge.engine.common.workspace_context import sanitize_ref
+
+    scope: dict[str, list[str]] = {"table_ids": [table]}
+    if source_id:
+        scope["source_ids"] = [source_id]
+    candidate = store.create_candidate(
+        {
+            "asset_type": "term",
+            "title": ".".join(part for part in (source_id, table) if part),
+            "content": (
+                f"{_ENTITY_TEMPLATE_PREFIX}{table} 是数据中的一张表，每一行可能对应一个业务对象。"
+                "业务名称与含义需人工确认。"
+            ),
+            "scope": scope,
+            "source": {
+                "origin": "schema_auto",
+                "schema": {
+                    "table": table,
+                    "column": "",
+                    "rule": "entity",
+                    "db_ref": sanitize_ref(db_ref),
+                    "source_key": identity,
+                },
+                "schema_fingerprint": fingerprint,
+                "confidence": 0.4,
+                "extractor_version": "schema-deriver-v2",
+            },
+            "owner": "schema-deriver",
+        }
+    )
+    candidate["conflicts"] = store.conflicts(candidate)
+    return candidate
 
 
 def _fingerprint(table: str, column: str) -> str:
     return hashlib.sha256(json.dumps(["schema_auto", table, column], ensure_ascii=False).encode()).hexdigest()[:20]
 
 
-def derive_candidates(db_ref: str, *, tables: list[str] | None = None, source_id: str = "") -> dict[str, Any]:
+def derive_candidates(
+    db_ref: str,
+    *,
+    tables: list[str] | None = None,
+    source_id: str = "",
+    table_entities: bool = False,
+) -> dict[str, Any]:
     """扫描 ``db_ref`` 的表/列结构，零 LLM 生成术语候选。
 
     Args:
         db_ref: 业务库 db-ref（无凭据指针形态）。
         tables: 限定表清单；缺省扫描全表。
         source_id: 可选数据源 id，写入 scope.source_ids 供评审过滤。
+        table_entities: 是否为像业务对象的表派生表级实体候选，判断见 ``_is_table_entity``。
 
     Returns:
         {ok, db_ref, tables_scanned, created, skipped_existing, cap_reached,
-         rule_counts}；单表反射失败计入 ``failed_tables`` 不中断整体。
+         rule_counts, entity_candidates, entity_skipped_tables}；单表反射失败计入
+        ``failed_tables`` 不中断整体。``entity_skipped_tables`` 列出没有派生实体的表。
     """
     from ..common import db as _da_db
     from dataswarm.knowledge.engine.common.workspace_context import sanitize_ref
@@ -167,6 +256,7 @@ def derive_candidates(db_ref: str, *, tables: list[str] | None = None, source_id
     created: list[dict] = []
     skipped, failed = 0, []
     rule_counts: dict[str, int] = {}
+    entity_skipped: list[str] = []
     cap_reached = False
 
     for name in names:
@@ -177,6 +267,16 @@ def derive_candidates(db_ref: str, *, tables: list[str] | None = None, source_id
         except Exception:  # noqa: BLE001 — 单表失败隔离（同 schema_snapshot）
             failed.append(name)
             continue
+        if table_entities and len(created) < total_cap:
+            table_fingerprint = _fingerprint(name, _TABLE_ENTITY_MARK)
+            if table_fingerprint in existing:
+                skipped += 1
+            elif not _is_table_entity(name, columns):
+                entity_skipped.append(name)
+            else:
+                created.append(_table_entity_candidate(db_ref, name, source_id, identity, table_fingerprint))
+                existing.add(table_fingerprint)
+                rule_counts["entity"] = rule_counts.get("entity", 0) + 1
         for column in columns:
             hit = _classify(name, column, db_type)
             if hit is None:
@@ -242,4 +342,6 @@ def derive_candidates(db_ref: str, *, tables: list[str] | None = None, source_id
         "failed_tables": failed,
         "cap_reached": cap_reached,
         "rule_counts": rule_counts,
+        "entity_candidates": rule_counts.get("entity", 0),
+        "entity_skipped_tables": entity_skipped,
     }

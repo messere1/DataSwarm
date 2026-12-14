@@ -163,6 +163,13 @@ def _public_context(analysis_id: str, body: dict) -> dict:
     result.setdefault("warnings", []).extend(
         f"eligibility_rejected:{item['kind']}:{item['id']}:{item['reason']}" for item in rejected)
     result["materials"] = material_views(result.get("packs", {}))
+    from ..semantic.workbench import attach_context
+
+    try:
+        attach_context(result, body.get("source_ids"))
+    except Exception as exc:  # noqa: BLE001 — preserve base retrieval and surface missing modeling context
+        result.get("packs", {}).pop("ontology_context", None)
+        result.setdefault("warnings", []).append(f"ontology_context_unavailable:{type(exc).__name__}")
     with task_store.mutate(analysis_id) as state:
         budget.active(state)
         state["context"] = result
@@ -261,6 +268,8 @@ def model_materials(context: dict) -> dict:
     packs = context.get("packs", {})
     result = {key: packs.get(key, []) for key in ("metrics_selected", "metrics_candidates", "glossary",
                                                  "knowledge_rules", "knowledge_assets", "schema_outline")}
+    if packs.get("ontology_context"):
+        result["ontology_context"] = packs["ontology_context"]
     result["schema_tables"] = []
     bound = {b.get("source_table", "").split(".")[-1] for m in result["metrics_candidates"] for b in m.get("bindings", [])}
     tables = packs.get("schema_tables", [])
@@ -371,7 +380,8 @@ def _plan_candidate(state: dict, body: dict) -> dict:
     state.setdefault("core_review", None)
     state.setdefault("planning_stage", "core")
 
-    tasks, errors = [], []
+    tasks: list[TaskSpec] = []
+    errors: list[dict] = []
     for index, raw in enumerate(body["tasks"]):
         try:
             task = TaskSpec.model_validate(raw)
@@ -1561,6 +1571,14 @@ def merged_materials(materials: dict, public: dict) -> dict:
         merged["packs"]["metrics_candidates"] = [
             m for m in merged["packs"].get("metrics_candidates") or []
             if m.get("planning_adopted") or m.get("metric_key") not in selected_keys]
+    if merged["packs"].get("ontology_context"):
+        from ..semantic.workbench import attach_context
+
+        try:
+            attach_context(merged)
+        except Exception as exc:  # noqa: BLE001 — omit stale optional context before new model material
+            merged["packs"].pop("ontology_context", None)
+            warnings.append(f"ontology_context_unavailable:{type(exc).__name__}")
     return merged
 
 

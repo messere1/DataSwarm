@@ -146,6 +146,129 @@ def test_set_current_reset_restores(monkeypatch, tmp_path):
         wc.current_workspace()
 
 
+def _count_resolutions(monkeypatch) -> list[str | None]:
+    """记录每次完整解析（读配置、读登记表、校验唯一性）时的当前工作空间标识。"""
+    resolved: list[str | None] = []
+    real = wc._workspace_records
+
+    def counting():
+        resolved.append(wc._current_workspace_id.get())
+        return real()
+
+    monkeypatch.setattr(wc, "_workspace_records", counting)
+    return resolved
+
+
+def test_scope_resolves_workspace_once(monkeypatch, tmp_path):
+    """作用域内反复读取当前工作空间，只在进入作用域时完整解析一次。"""
+    _write_config(monkeypatch, tmp_path, _TWO_WS)
+    resolved = _count_resolutions(monkeypatch)
+    token = wc.set_current("bank")
+    try:
+        contexts = [wc.current_workspace() for _ in range(20)]
+    finally:
+        wc.reset(token)
+    assert {context.metadata_db_ref for context in contexts} == {"sqlite:///meta_bank.db"}
+    # 进入作用域时解析一次，之后 20 次读取沿用该结果
+    assert resolved == [None]
+
+
+def test_nested_scope_keeps_outer_resolved_workspace(monkeypatch, tmp_path):
+    """内层作用域结束后，外层沿用它进入时解析的结果。"""
+    _write_config(monkeypatch, tmp_path, _TWO_WS)
+    resolved = _count_resolutions(monkeypatch)
+    outer = wc.set_current("ecommerce")
+    try:
+        inner = wc.set_current("bank")
+        try:
+            assert wc.current_workspace().workspace_id == "bank"
+        finally:
+            wc.reset(inner)
+        assert wc.current_workspace().workspace_id == "ecommerce"
+        # 两个作用域各解析一次
+        assert resolved == [None, "ecommerce"]
+    finally:
+        wc.reset(outer)
+
+
+def test_scoped_metadata_lookup_reuses_only_the_selected_workspace(monkeypatch, tmp_path):
+    _write_config(monkeypatch, tmp_path, _TWO_WS)
+    resolved = _count_resolutions(monkeypatch)
+    token = wc.set_current("bank")
+    try:
+        for workspace_id in (None, "bank", " bank "):
+            assert wc.metadata_db_ref(workspace_id) == "sqlite:///meta_bank.db"
+        assert resolved == [None]
+        assert wc.metadata_db_ref("ecommerce") == "sqlite:///meta_ecommerce.db"
+        with pytest.raises(wc.WorkspaceContextError, match="unknown workspace_id"):
+            wc.metadata_db_ref("missing")
+        with pytest.raises(wc.WorkspaceRefNotAllowed):
+            wc.validate_ref_in_workspace("bank", "metadata", "sqlite:///meta_ecommerce.db")
+        assert wc.current_workspace().workspace_id == "bank"
+    finally:
+        wc.reset(token)
+
+
+def test_scope_reloads_registry_changes_on_next_entry(monkeypatch, tmp_path):
+    _write_config(monkeypatch, tmp_path, "")
+    registry = _patch_store(monkeypatch, tmp_path, [
+        ("bank", "银行", "", "sqlite:///meta_bank.db", "2026-12-14"),
+    ])
+    token = wc.set_current("bank")
+    try:
+        registry.update_workspace("bank", name="银行新名称")
+        assert wc.current_workspace().name == "银行"
+        # 显式 resolve 仍供写入后读取最新记录，不复用作用域快照。
+        assert wc.resolve("bank").name == "银行新名称"
+    finally:
+        wc.reset(token)
+    token = wc.set_current("bank")
+    try:
+        assert wc.current_workspace().name == "银行新名称"
+    finally:
+        wc.reset(token)
+
+
+def test_failed_and_cleared_nested_scopes_preserve_outer_context(monkeypatch, tmp_path):
+    _write_config(monkeypatch, tmp_path, _TWO_WS)
+    token = wc.set_current("bank")
+    try:
+        original = wc.current_workspace()
+        with pytest.raises(wc.WorkspaceContextError, match="unknown workspace_id"):
+            wc.set_current("missing")
+        assert wc.current_workspace() is original
+        monkeypatch.setenv("JIUWENSWARM_ORCH_DB", "sqlite:///override.db")
+        inner = wc.set_current(None)
+        try:
+            assert wc.current_workspace().metadata_db_ref == "sqlite:///override.db"
+        finally:
+            wc.reset(inner)
+        assert wc.current_workspace() is original
+    finally:
+        wc.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_scoped_workspace_isolated_between_async_tasks(monkeypatch, tmp_path):
+    import asyncio
+
+    _write_config(monkeypatch, tmp_path, _TWO_WS)
+
+    async def selected(workspace_id):
+        token = wc.set_current(workspace_id)
+        try:
+            await asyncio.sleep(0)
+            return wc.current_workspace().workspace_id, wc.metadata_db_ref(workspace_id)
+        finally:
+            wc.reset(token)
+
+    assert await asyncio.gather(selected("bank"), selected("ecommerce")) == [
+        ("bank", "sqlite:///meta_bank.db"),
+        ("ecommerce", "sqlite:///meta_ecommerce.db"),
+    ]
+    assert wc.selected_workspace_id() is None
+
+
 def test_explicit_context_precedes_legacy_database_override(monkeypatch, tmp_path):
     _write_config(monkeypatch, tmp_path, _TWO_WS)
     monkeypatch.setenv("JIUWENSWARM_ORCH_DB", "sqlite:///legacy.db")

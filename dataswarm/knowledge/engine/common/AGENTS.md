@@ -26,6 +26,10 @@
 5. 引擎不引用基座的代码，也不读写基座的配置文件。取数据目录用 `paths.get_user_workspace_dir()`，读写模型配置用 `config.load_config()` 和 `config.update_config()`。改配置时通过这两个函数，不要直接解析 YAML，也不要在别处打开基座的 `config.yaml`（守护测试会检查）。
 6. 配置文件里保留 `${变量名}` 占位符，读取时才用环境变量替换；写回时不要把环境变量的值写进文件。
 
+## 当前的行为
+
+- `set_current` 进入请求/任务作用域时完整解析工作空间，`current_workspace` 与同空间 `metadata_db_ref` 复用该结果；退出后恢复外层。显式 `resolve` 和下一作用域重新读取登记信息，供配置修改后立即读取。作用域复用不缓存数据源代际或快照有效性。契约见 S08，回归见 `tests/unit_tests/test_workspace_context.py` 和 `tests/unit_tests/dataagent/test_ontology_workbench.py`。
+
 ## 改哪里，验证哪里
 
 - `tests/unit_tests/orchestration/`：元库访问层（`test_meta_db.py`）、多工作空间隔离（`test_workspace_isolation.py`）。

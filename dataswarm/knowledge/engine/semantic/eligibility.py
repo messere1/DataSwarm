@@ -50,6 +50,7 @@ def resolve(workspace_id: str, kind: str, asset_id: str, *, source_ids: list[str
         result = current_metric(metric, revision)
         if not result.eligible:
             return result
+        revision = result.view
         if revision_id and revision_id != revision.revision_id:
             return Eligibility(False, reason='revision_changed')
         if source_ids is not None:
@@ -163,8 +164,9 @@ def recheck_packs(workspace_id: str, packs: dict, *, source_ids: list[str] | Non
                                        for name in ('source_ids', 'table_ids', 'column_ids')}
             else:
                 from ..knowledge.selection import asset_view
+                from .workbench import apply_relation_scopes
 
-                candidate = asset_view(result.view)
+                candidate = asset_view(apply_relation_scopes([result.view], source_ids)[0])
             if source_ids and kind in {'knowledge', 'rule'}:
                 scope = candidate.get('scope') or {}
                 if scope.get('source_ids') and not set(source_ids).intersection(scope['source_ids']):

@@ -6,8 +6,8 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | `deploy/schema/ddl/`、`scripts/dw-ops/{sync_schema,ensure_workspace_meta}.py`、`ensure_system_schema` |
-| 最近一次修订日期 | 2026-12-03 |
-| 关联 feature | （暂无） |
+| 最近一次修订日期 | 2026-12-10 |
+| 关联 feature | F_07_ontology-workbench.md |
 
 ## 范围 / 边界
 
@@ -37,6 +37,8 @@
 - `common/db_connector.py`：元库/写入连接。
 
 ## 数据结构 / 状态机
+
+- `dw_ontology_workbench`：以 `(workspace_id,record_kind,record_id)` 保存实体结构、手动关系与领域视图，正文为 JSON，`revision` 比较保存，`name_key` 唯一约束同名视图与重复关系。实体记录不保存另一份规范名称/定义；这部分仍由术语库负责。SQLite/MySQL DDL 同步，存量空间仅新增表，不清库。
 
 - 表集合（示例）：`dw_analysis_sessions`、`dw_analysis_query_runs`、`dw_datasources`、`dw_business_knowledge`、`dw_bi_dashboards`、`dw_bi_dashboard_cards`、`dw_bi_dimensions`、`dw_inspection_findings`、`dw_inspection_fixes`、`dw_semantic_change_events`、`dw_semantic_side_effect_tasks`、`dw_semantic_asset_impacts`、`dw_semantic_runs` 等。
 - 每张表：`.ddl.sqlite.sql` + `.ddl.mysql.sql` 成对存在。
