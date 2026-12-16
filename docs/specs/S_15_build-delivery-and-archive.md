@@ -6,8 +6,8 @@
 |---|---|
 | 类型 | spec |
 | 关联模块 | scripts/dataswarm/fork/、assemble_build.py、build_dataswarm_dist.py、dataswarm/baseline.json |
-| 最近一次修订日期 | 2026-12-11 |
-| 关联 feature | F_06_product-skills-and-patch-only-mr.md |
+| 最近一次修订日期 | 2026-12-15 |
+| 关联 feature | F_06_product-skills-and-patch-only-mr.md、F_08_baseline-untagged-commit.md |
 
 ## 范围 / 边界
 
@@ -20,7 +20,7 @@
 3. patch 仅表示锁定基线到来源锚点中 jiuwenswarm/ 与配套 jiuwenbox/ 下的直接源码树修改。产品技能已经迁到 dataswarm/skills，不再有“基座内新增技能例外”。
    组件 docs/ 目录、README（含多语言版本）、CHANGELOG、AGENTS.md 和 CONTRIBUTING.md 等开发文档由普通 MR 维护，即使紧邻基座源码也不进 patch；需要交付的组件文档迁入产品 docs/base-components/，普通源码分支不因文档而出现基座目录。基座及配套目录不生成或交付产品 AGENTS.md。上游内置技能及 prompt 的运行材料仍属基座资源，不能仅按 .md 后缀剔除；产品新增技能全部迁出。
 4. 恢复取基座的 jiuwenswarm/ 与配套 jiuwenbox/ 子树，二者使用同一基线 commit。jiuwenbox 源码、策略和 CLI 随产品 wheel 打包，不新增外部 Git 安装依赖。根目录构建配置、产品源码、文档等来自当前开源 Git ref，其他目录不因同级位置自动裁剪。
-5. 基线配置 dataswarm/baseline.json 记录 format_version=6、repo、ref、精确 commit、source_paths=["jiuwenswarm/", "jiuwenbox/"]，通过普通 MR 维护。精确 commit 必须是 tag 解引用后的 commit，不能误用 annotated-tag 对象。
+5. 基线配置 dataswarm/baseline.json 记录 format_version=6、repo、ref、精确 commit、source_paths=["jiuwenswarm/", "jiuwenbox/"]，通过普通 MR 维护。基座仓有与 ref 同名的 tag 时，精确 commit 必须是该 tag 解引用后的 commit，不能误用 annotated-tag 对象；基座仓没有该 tag 时按精确 commit 浅取基线并在本地建同名 tag，ref 选用不与本仓分支重名的名称。
 6. 归档边界与基座还原分别验证：基座子树恢复结果等于来源子树；归档非 patch 文件等于目标 tip。开源产品文件不与内部来源锚点全树比较。
 7. 归档分支由脚本单点写入；防来源锚点回退、外部漂移、force-with-lease 并发保护保留。普通源码分支直接编辑，不套用归档生成物限制。
 8. eol：patch 和 git archive 导出显式 core.autocrlf=false，*.patch -text；从 Git 对象读源，不依赖工作区 smudge 后的内容。

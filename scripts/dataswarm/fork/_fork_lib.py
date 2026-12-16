@@ -167,14 +167,26 @@ def archive_branch(cfg: dict) -> str:
 
 
 def ensure_baseline_tag(tag: str) -> None:
-    """Fetch a missing tag from the repository pinned by baseline metadata."""
+    """Make ``refs/tags/<tag>`` resolve to the baseline commit.
+
+    A tag published by the baseline repository is fetched as is. When the baseline repository has no such tag,
+    the commit pinned in baseline.json is fetched by id and tagged locally under the configured name, so every
+    caller keeps resolving the baseline by name and still checks it against the pinned commit.
+    """
     ref = f"refs/tags/{tag}"
     if rev(f"{ref}^{{commit}}") is not None:
         return
     cfg = load_config()
     src = cfg["baseline"]["repo"]
     print(f"[*] 浅 fetch 基线 tag {tag}（源: {src}）...")
-    git("fetch", "--depth=1", "--no-tags", src, f"+{ref}:{ref}")
+    if git("fetch", "--depth=1", "--no-tags", src, f"+{ref}:{ref}", check=False).returncode == 0:
+        return
+    commit = cfg["baseline"].get("commit")
+    if tag != cfg["baseline"]["ref"] or not commit:
+        raise ForkError(f"基线仓库没有 tag {tag}，baseline.json 也没有为它锁定 commit")
+    print(f"[*] 基线仓库没有 tag {tag}，按 baseline.json 锁定的 commit 浅 fetch: {commit}")
+    git("fetch", "--depth=1", "--no-tags", src, commit)
+    git("update-ref", ref, commit)
 
 
 # ---------------------------------------------------------------- 差异分类（V5：补丁只含基座改动）
