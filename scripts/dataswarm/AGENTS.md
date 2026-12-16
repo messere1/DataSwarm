@@ -22,6 +22,7 @@
 4. patch/git archive 禁用 autocrlf，补丁按 bytes 处理。构建只能覆盖自身标记的目录。
 5. 归档、提交、推送和发布按用户授权，不因读取本页自动执行。
 6. 开源日常开发在根目录恢复两个被忽略的基座目录；输入变化时有本地修改就拒绝覆盖，显式 --discard 才丢弃基座源码修改。不能自动取消跟踪内部完整仓的基座。来源：S15 开发恢复不变量及 test_dev_workspace.py。
+7. 基线按 baseline.json 的 ref 取基座仓 tag；基座仓没有该 tag 时按锁定 commit 浅取并在本地建同名 tag，同名 tag 指向其他提交即拒绝。来源：S15 基线配置不变量及 test_fork_tools.py。
 
 ## 验证
 

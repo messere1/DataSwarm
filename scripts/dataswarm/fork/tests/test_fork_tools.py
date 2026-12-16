@@ -326,6 +326,66 @@ def test_baseline_upgrade_merges_only_source_subtree(sandbox):
     assert git(repo, "diff", "--name-only", anchor, "upgrade-base0.2", "--", "docs") == ""
 
 
+def untagged_upstream(repo, tmp_path):
+    """Publish the baseline tree as an untagged, non-tip upstream commit the developer repository lacks."""
+    upstream = tmp_path / "upstream.git"
+    git(tmp_path, "init", "--bare", "-q", str(upstream))
+    git(repo, "push", "-q", str(upstream), git(repo, "rev-parse", "base0.1^{commit}") + ":refs/heads/seed")
+    tree = git(upstream, "rev-parse", "seed^{tree}")
+    pinned = git(upstream, "commit-tree", tree, "-m", "upstream develop without a tag")
+    head = git(upstream, "commit-tree", tree, "-p", pinned, "-m", "upstream develop moves on")
+    git(upstream, "update-ref", "refs/heads/develop", head)
+    git(upstream, "update-ref", "-d", "refs/heads/seed")
+    git(repo, "tag", "-d", "base0.1")
+    return upstream, pinned
+
+
+def pin_baseline(repo, upstream, name, pinned):
+    """Lock baseline.json to the untagged commit on the source branch and the public target alike."""
+    meta = json.loads((repo / "dataswarm/baseline.json").read_text(encoding="utf-8"))
+    meta.update(repo=str(upstream), ref=name, commit=pinned)
+    for branch in ("public", "develop-refactor"):
+        git(repo, "checkout", "-q", branch)
+        write(repo, "dataswarm/baseline.json", json.dumps(meta))
+        commit(repo, "pin untagged baseline")
+    git(repo, "push", "-q", "mr-hub", "public:develop-refactor")
+
+
+def test_untagged_baseline_commit_is_fetched_by_id(sandbox, tmp_path):
+    repo, _ = sandbox
+    upstream, pinned = untagged_upstream(repo, tmp_path)
+    name = "develop-" + pinned[:9]
+    pin_baseline(repo, upstream, name, pinned)
+    assert git(repo, "rev-parse", "--verify", "--quiet", pinned + "^{commit}", check=False) == ""
+    result = tool(repo, "archive_delta.py", "--push")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert git(repo, "rev-parse", f"refs/tags/{name}^{{commit}}") == pinned
+    message = git(repo, "log", "-1", "--format=%B", "MR")
+    assert f"Baseline-Tag: {name}" in message and f"Baseline-Commit: {pinned}" in message
+    git(repo, "tag", "-d", name)
+    verify = tool(repo, "verify_equivalence.py", "--archive-ref", "MR")
+    assert verify.returncode == 0, verify.stdout + verify.stderr
+    assert git(repo, "rev-parse", f"refs/tags/{name}^{{commit}}") == pinned
+
+
+def test_published_tag_still_has_to_match_pinned_commit(sandbox, tmp_path):
+    repo, _ = sandbox
+    upstream, pinned = untagged_upstream(repo, tmp_path)
+    name = "develop-" + pinned[:9]
+    git(upstream, "tag", name, "develop")
+    pin_baseline(repo, upstream, name, pinned)
+    result = tool(repo, "archive_delta.py", "--push")
+    assert result.returncode != 0
+    assert "精确 commit 不一致" in result.stderr
+
+
+def test_missing_tag_without_pinned_commit_is_rejected(sandbox):
+    repo, _ = sandbox
+    result = tool(repo, "sync_baseline.py", "base9.9")
+    assert result.returncode != 0
+    assert "基线仓库没有 tag base9.9" in result.stderr
+
+
 def test_archive_waits_for_ordinary_baseline_mr(sandbox):
     repo, _ = sandbox
     git(repo, "checkout", "-q", "public")
