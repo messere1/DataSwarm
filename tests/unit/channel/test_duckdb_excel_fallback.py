@@ -25,9 +25,9 @@ from dataswarm.knowledge.engine.access.connectors.duckdb_connector import close_
 def excel_env(tmp_path, monkeypatch):
     monkeypatch.setenv("JIUWENSWARM_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JIUWENSWARM_DATA_ROOTS", str(tmp_path))
-    from jiuwenswarm.common import utils
+    from jiuwenswarm.common import paths
 
-    monkeypatch.setattr(utils, "_workspace_base_dir", None)
+    monkeypatch.setattr(paths, "_workspace_base_dir", None)
 
     import pandas as pd
 

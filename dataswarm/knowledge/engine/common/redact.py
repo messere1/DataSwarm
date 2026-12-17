@@ -11,12 +11,14 @@ import re
 from typing import Any
 
 # 连接串里 ``scheme://user:password@host`` 的用户名和密码
-_URL_USERINFO = re.compile(r"(\b[a-z][a-z0-9+.-]*://)[^/\s@]*@", re.IGNORECASE)
+# scheme 与 userinfo 都限定长度，长串（如 ``a+a+…``）上耗时保持线性。
+_URL_USERINFO = re.compile(r"(\b[a-z][a-z0-9+.-]{0,31}://)[^/\s@]{0,512}@", re.IGNORECASE)
 
 # ``api_key=...``、``"password": "..."``、``X-...-Token: ...``：键名本身就是密钥的名字。
 # 键名后面必须紧跟边界，所以 ``max_tokens``、``token_count`` 这类普通字段不会被误伤。
+# 键名前缀限定 64 个字符：不限长时，``a.a.a.…`` 这类长串会让每个起点都扫到串尾。
 _SECRET_KEY = re.compile(
-    r"(\b[\w.-]*(?:api[_-]?key|token|secret|passw(?:or)?d|pwd))(\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;&}\]]+)",
+    r"(\b[\w.-]{0,64}(?:api[_-]?key|token|secret|passw(?:or)?d|pwd))(\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;&}\]]+)",
     re.IGNORECASE,
 )
 _BEARER = re.compile(r"\b(Bearer)\s+[A-Za-z0-9._~+/=-]+", re.IGNORECASE)

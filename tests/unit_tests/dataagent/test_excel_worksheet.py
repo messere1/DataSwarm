@@ -16,12 +16,12 @@ from dataswarm.knowledge.engine.datasource import registry
 @pytest.fixture
 def workbook(tmp_path, monkeypatch):
     openpyxl = pytest.importorskip("openpyxl")
-    from jiuwenswarm.common import utils
     from dataswarm.knowledge.engine.access.connectors.duckdb_connector import close_warehouses
+    from jiuwenswarm.common import paths
 
     monkeypatch.setenv("JIUWENSWARM_DATA_ROOTS", str(tmp_path))
     monkeypatch.setenv("JIUWENSWARM_DATA_DIR", str(tmp_path / "home"))
-    monkeypatch.setattr(utils, "_workspace_base_dir", None)
+    monkeypatch.setattr(paths, "_workspace_base_dir", None)
     yield _save_workbook(openpyxl, tmp_path)
     close_warehouses()
 

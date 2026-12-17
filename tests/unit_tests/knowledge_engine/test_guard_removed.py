@@ -1,7 +1,8 @@
-"""守护测试（第 1 步）：数据开发已删除，产品对用户的数据库只读，结构变更通知已删除。
+"""守护测试：产品不提供数据开发能力，对用户的数据库只读，不发送表结构变更通知。
 
-对应落地方案的守护测试 G5、G9。全部是静态检查，不启动服务。
-运行服务层面的检查由 ST 用例 st-data-dev-removed 负责。
+结构变更通道（/internal/struct-change/notify → chat.struct_change）只转发工作空间变更。
+
+全部是静态检查，不启动服务；运行服务层面的检查由 ST 用例 st-data-dev-removed 负责。
 """
 
 from __future__ import annotations
@@ -33,7 +34,6 @@ REMOVED_FILES = (
     "channels/web/orchestration/seed_etl_tasks.py",
     "channels/web/orchestration/seed_orchestration_demo.py",
     "channels/web/dataagent/struct_notify.py",
-    "gateway/channel_manager/web/struct_change_http.py",
 )
 REMOVED_DIRS = (
     "channels/web/orchestration/executors",
@@ -83,22 +83,20 @@ REMOVED_REFERENCES = (
     re.compile(r"/api/orchestration\b"),
     re.compile(r"dataagent/(orchestration|plan|builder|lineage)\b"),
     re.compile(r"\bstruct_notify\b"),
-    re.compile(r"struct_change_http|attach_struct_change_routes"),
-    re.compile(r"chat\.struct_change"),
     re.compile(r"\bexecute_ddl\b"),
     re.compile(r"\bcreate_database\b|create-database"),
 )
 # 保留的技能里不得再教的命令
 REMOVED_SKILL_COMMANDS = re.compile(r"dwcli\s+(plan|task|workflow|instance|lineage|builder|sql\s+ddl)\b")
-# 为了结构变更通知改过的基座文件：改动应当回退
+# 这些基座文件不承载表结构变更通知
 BASELINE_FILES_TOUCHED_FOR_STRUCT_CHANGE = (
-    "gateway/channel_manager/web/web_channel_app.py",
-    "gateway/channel_manager/web/web_connect.py",
     "server/runtime/session/session_history.py",
     "common/schema/message.py",
     "server/wire_truncate.py",
 )
 STRUCT_CHANGE_IN_BASELINE = re.compile(r"struct_change|StructChange|struct-change")
+# 结构变更通道的网关入口，只接受工作空间变更
+STRUCT_CHANGE_ROUTE = J / "gateway" / "channel_manager" / "web" / "struct_change_http.py"
 
 
 def _py_files(*roots: pathlib.Path):
@@ -106,6 +104,15 @@ def _py_files(*roots: pathlib.Path):
         for path in root.rglob("*.py"):
             if "__pycache__" not in path.parts:
                 yield path
+
+
+def _is_extension_test(path: pathlib.Path) -> bool:
+    """扩展包自带的测试，按扩展自己的用语命名，不属于产品源码。"""
+    try:
+        parts = path.relative_to(J / "extensions").parts
+    except ValueError:
+        return False
+    return "tests" in parts
 
 
 def _imported_modules(tree: ast.AST):
@@ -134,7 +141,7 @@ def _routes() -> dict:
 
 
 # ---------------------------------------------------------------------------
-# G5：数据开发删干净了
+# 数据开发相关的文件、接口和引用都不存在
 # ---------------------------------------------------------------------------
 
 
@@ -152,6 +159,8 @@ def test_no_source_references_removed_modules():
     """引擎和脚本里不得再引用被删除的模块、接口和函数（按语法树和字符串两种方式查）。"""
     offenders: list[str] = []
     for path in _py_files(J, REPO / "scripts", REPO / "dataswarm"):
+        if _is_extension_test(path):
+            continue
         text = path.read_text(encoding="utf-8-sig", errors="replace")
         try:
             tree = ast.parse(text)
@@ -225,7 +234,7 @@ def test_frontend_wiring_is_cleaned():
 
 
 # ---------------------------------------------------------------------------
-# 结构变更通知：为它改过的基座文件应当回退
+# 结构变更通知：基座文件不承载表结构变更，网关入口只接受工作空间变更
 # ---------------------------------------------------------------------------
 
 
@@ -236,8 +245,20 @@ def test_baseline_files_no_longer_carry_struct_change(rel: str):
     assert not hits, f"{rel} 里还有结构变更通知的内容：{hits}"
 
 
+def test_struct_change_route_accepts_workspace_changes_only():
+    """结构变更通道的网关入口只接受工作空间变更，不承载表结构变更。"""
+    tree = ast.parse(STRUCT_CHANGE_ROUTE.read_text(encoding="utf-8-sig"))
+    values = {
+        node.targets[0].id: node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+    }
+    assert ast.literal_eval(values["WORKSPACE_CHANGE_KIND"]) == "workspace_change"
+    assert ast.unparse(values["_VALID_KINDS"]) == "frozenset({WORKSPACE_CHANGE_KIND})"
+
+
 # ---------------------------------------------------------------------------
-# G9：产品对用户的数据库只读，引擎不提供写入口
+# 产品对用户的数据库只读，引擎不提供写入口
 # ---------------------------------------------------------------------------
 
 

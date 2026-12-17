@@ -12,10 +12,10 @@ duckdb = pytest.importorskip("duckdb")
 
 @pytest.fixture(autouse=True)
 def isolate_warehouses(tmp_path, monkeypatch):
-    from jiuwenswarm.common import utils
+    from jiuwenswarm.common import paths
 
     monkeypatch.setenv("JIUWENSWARM_DATA_DIR", str(tmp_path / "runtime"))
-    monkeypatch.setattr(utils, "_workspace_base_dir", None)
+    monkeypatch.setattr(paths, "_workspace_base_dir", None)
     yield
     close_warehouses()
 

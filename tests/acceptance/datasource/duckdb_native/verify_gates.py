@@ -24,7 +24,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 ROOT = Path(__file__).resolve().parents[4]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 FACT = '"main"."fact_orders"'
 OTHER_FACT = '"sales"."fact_orders"'
 ODD_TABLE = '"odd.schema"."daily / ""quoted"""'

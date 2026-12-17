@@ -41,53 +41,18 @@ def _stable_ast_fingerprint(tree: ast.AST) -> str:
     return hashlib.sha256(repr(normalize(tree)).encode()).hexdigest()
 
 
-def patch_openjiuwen_rwlock_release() -> None:
-    """openjiuwen fs 读写锁跨 task 释放修复。
-
-    实测失败（2026-11-02 dev42 whl 评测，smoke-whl 与 ck-27/ck-20）：agent 的
-    read_file / write_file / skill_tool 报
-    ``Cannot release a lock ... that is not held by this task through this
-    wrapper``，单例 4/56 次工具调用失败、agent 降级 bash 绕过白烧 3-6 轮对话。
-
-    根因：``HybridAsyncReadWriteLock._release_file`` 用 ``asyncio.create_task``
-    把 ``release`` 转发到新 task，而 filelock 的 ``AsyncFileLock`` 按「当前
-    asyncio task」校验持锁——正常路径必报错。
-    上游修复标记：openJiuwen/agent-core 的
-    ``core/sys_operation/local/_async_read_write_lock.py`` 的
-    ``_release_file`` 改为直接 ``await self._file.release()`` 后，本补丁
-    自动跳过（检测实现特征），随后应删除本补丁与调用点。
-    """
-    key = "openjiuwen.rwlock_release"
-    if key in _patched:
-        return
-    try:
-        from openjiuwen.core.sys_operation.local import _async_read_write_lock as mod
-
-        cls = mod.HybridAsyncReadWriteLock
-        source = inspect.getsource(cls._release_file)
-        if "create_task" not in source:
-            _patched.add(key)  # 上游已修，本补丁 no-op
-            logger.info("[upstream-patches] rwlock_release: 上游已修复，跳过")
-            return
-
-        async def _release_file(self: object) -> None:
-            # 在当前 task 释放：持锁与释放同 task 才能过 filelock 的校验。
-            # 原实现的 shield 取消保护随之去除（原实现正常路径即报错，
-            # 不存在行为回退；取消场景的释放语义上游修复时统一处理）。
-            await self._file.release()  # type: ignore[attr-defined]
-
-        cls._release_file = _release_file  # type: ignore[method-assign]
-        _patched.add(key)
-        logger.info("[upstream-patches] rwlock_release: 已应用（_release_file 当前 task 释放）")
-    except Exception:  # noqa: BLE001 —— 补丁失败不阻断主路，问题照常暴露
-        logger.warning("[upstream-patches] rwlock_release 应用失败（保持原实现，问题如实暴露）", exc_info=True)
-
-
 def _file_coverage_patch(mod) -> bool:
     """Patch only the two reviewed upstream methods, retaining their other checks."""
+    # Reviewed shapes: openjiuwen 0.1.17 and 0.1.22 (both register writes/edits without read_ranges).
     supported = {
-        "write": "8ae688a586e2ddc866846657f8c81bd8252dd1429e2be2b5ebf2cc167a1b880e",
-        "edit": "519e33a41bb0318615a357b2e6a214b32e2b0ce6d102f2f2518d9dd93e9bdc20",
+        "write": {
+            "8ae688a586e2ddc866846657f8c81bd8252dd1429e2be2b5ebf2cc167a1b880e",
+            "3d383086bdc569c2843d63b1a9ca596766387549d80788a09fb0e7065cdad0de",
+        },
+        "edit": {
+            "519e33a41bb0318615a357b2e6a214b32e2b0ce6d102f2f2518d9dd93e9bdc20",
+            "d2fa52567c72976efe37ea94d5c75092a3dad2591c718eff85e743b4554e2ebe",
+        },
     }
     targets = {
         "write": mod.WriteFileTool.invoke,
@@ -97,7 +62,7 @@ def _file_coverage_patch(mod) -> bool:
     for kind, method in targets.items():
         tree = ast.parse(textwrap.dedent(inspect.getsource(method)))
         digest = _stable_ast_fingerprint(tree)
-        if digest != supported[kind]:
+        if digest not in supported[kind]:
             # Upstream complete registrations and corrected diagnostics need no patch.
             registrations = [
                 node

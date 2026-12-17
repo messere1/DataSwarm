@@ -24,7 +24,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[4]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 OUTPUT = ROOT / "artifact" / "datasource-validation"
 
 

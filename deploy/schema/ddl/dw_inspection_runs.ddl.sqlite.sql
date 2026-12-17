@@ -10,6 +10,9 @@ CREATE TABLE IF NOT EXISTS "dw_inspection_runs" (
   "artifact_dir" TEXT,
   "session_id" TEXT,
   "workspace_id" TEXT,
+  -- 修复用的治理助手会话；发起会话被删除的时间
+  "assistant_session_id" TEXT,
+  "origin_session_deleted_at" TEXT,
   "health_scores_json" TEXT,
   "summary_json" TEXT,
   "created_at" TEXT,

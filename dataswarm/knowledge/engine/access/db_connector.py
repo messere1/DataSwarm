@@ -339,11 +339,10 @@ class SqliteRefCodec(RefCodec):
         # SQLAlchemy sqlite URL：三斜杠 + 绝对路径（Windows 盘符 D:/... 也合法）。
         # 用 str(p).replace('\\','/') 规整，避免 as_posix() 在 Windows 绝对盘符路径上吞斜杠。
         path_str = str(p).replace("\\", "/")
-        url = f"sqlite:///{path_str}"
         if read_only:
-            # SQLite readonly via query param（SQLAlchemy sqlite dialect 支持 mode=ro）
-            url = f"{url}?mode=ro"
-        return url
+            # 只读：SQLite URI 文件名 + uri=true，mode=ro 由 SQLite 执行（与 connect_direct 一致）。
+            return f"sqlite:///file:{path_str}?mode=ro&uri=true"
+        return f"sqlite:///{path_str}"
 
     def connect_direct(self, spec: dict, read_only: bool):
         p = Path(spec["path"]).expanduser().resolve()

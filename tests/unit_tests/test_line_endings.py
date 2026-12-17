@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""入库文件的换行符守护：入库内容和基线快照（workswarm 0.2.6）逐行可比。
+"""入库文件的换行符守护：入库内容和基线快照（jiuwenswarm develop）逐行可比。
 
 规则：入库内容一律 LF；基线快照里本身就是 CRLF 的文件保持 CRLF。
 换行符和基线不一致时，``git diff`` 会把整个文件算成改动。
@@ -15,21 +15,23 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 
-_SKILLS = "jiuwenswarm/resources/agent/workspace/skills"
+_CAPABILITIES = "jiuwenswarm/resources/agent/workspace/skills/workswarm-builtin/references/capabilities"
 # 基线快照里就是 CRLF 的文件：与基线保持一致。
 BASELINE_CRLF = frozenset({
-    f"{_SKILLS}/agent-creator/SKILL.md",
-    f"{_SKILLS}/agent-creator/references/fill-package.md",
-    f"{_SKILLS}/agent-creator/references/manifest-spec.md",
-    f"{_SKILLS}/agent-creator/references/persona-spec.md",
-    f"{_SKILLS}/agent-creator/scripts/init_template.py",
-    f"{_SKILLS}/agent-creator/scripts/register_template.py",
-    f"{_SKILLS}/agent-creator/scripts/validate_template.py",
-    f"{_SKILLS}/plugin-creator/SKILL.md",
-    f"{_SKILLS}/plugin-creator/references/manifest-spec.md",
-    f"{_SKILLS}/plugin-creator/scripts/init_plugin.py",
-    f"{_SKILLS}/plugin-creator/scripts/register_plugin.py",
-    f"{_SKILLS}/plugin-creator/scripts/validate_plugin.py",
+    "jiuwenswarm/enterprise/config/facade.py",
+    "jiuwenswarm/enterprise/tenant/multi_tenant_strategy.py",
+    "jiuwenswarm/server/runtime/agent_adapter/external_harness_helpers.py",
+    "tests/unit_tests/agentserver/test_external_harness_helpers.py",
+    f"{_CAPABILITIES}/agent-creator/SKILL.md",
+    f"{_CAPABILITIES}/agent-creator/references/fill-package.md",
+    f"{_CAPABILITIES}/agent-creator/references/manifest-spec.md",
+    f"{_CAPABILITIES}/agent-creator/references/persona-spec.md",
+    f"{_CAPABILITIES}/agent-creator/scripts/init_template.py",
+    f"{_CAPABILITIES}/agent-creator/scripts/register_template.py",
+    f"{_CAPABILITIES}/agent-creator/scripts/validate_template.py",
+    f"{_CAPABILITIES}/agent-creator/scripts/workspace_paths.py",
+    f"{_CAPABILITIES}/plugin-creator/SKILL.md",
+    f"{_CAPABILITIES}/plugin-creator/references/manifest-spec.md",
 })
 
 

@@ -192,11 +192,16 @@ async def test_edit_creation_and_large_file_diagnostic(file_tools, tmp_path):
     assert "token limits" in refused.error
 
 
-def test_agentserver_main_applies_coverage_patch():
+def test_runtime_entry_applies_coverage_patch():
     from pathlib import Path
 
-    source = (Path(__file__).resolve().parents[3] / "jiuwenswarm/server/app_agentserver.py").read_text(encoding="utf-8")
-    main = next(node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef) and node.name == "main")
+    path = Path(__file__).resolve().parents[3] / "jiuwenswarm/server/worker/runtime_backend.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    main = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_apply_runtime_entry_patches"
+    )
     assert any(
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)

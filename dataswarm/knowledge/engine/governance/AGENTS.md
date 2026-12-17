@@ -19,7 +19,9 @@
 | `GET /api/inspection/runs`、`GET /api/inspection/runs/{run_id}` | 巡检批次的列表和详情 |
 | `GET /api/inspection/findings`、`GET /api/inspection/findings/{uid}` | 查询发现的问题 |
 | `POST /api/inspection/persist` | 把一次巡检的结果存进元数据库 |
-| `POST /api/inspection/runs/{run_id}/bind-session` | 把一次巡检和发起它的会话关联起来 |
+| `POST /api/inspection/runs/{run_id}/bind-session` | 记下发起这次巡检的会话，用来追溯巡检来源 |
+| `POST /api/inspection/runs/{run_id}/assistant-session` | 记下修复这次巡检用的治理助手会话 |
+| `POST /api/inspection/runs/{run_id}/origin-session-deleted` | 标记发起会话已被删除 |
 | `GET /api/inspection/fix/plan`、`POST /api/inspection/fix/plan` | 读取、生成修复方案 |
 | `POST /api/inspection/fix/context` | 准备修复方案需要的上下文 |
 | `POST /api/inspection/fix/persist` | 保存修复记录 |
@@ -38,10 +40,12 @@
 - 同一时间只能有一个巡检在运行。
 - 保存巡检结果（`inspection_service.persist_run`）不向外抛出异常：存储出了问题时返回失败状态和原因，不影响巡检的主流程。
 - 巡检结果先写成文件，位置是 `<数据目录>/artifact/inspection/runs/<批次号>/`，再存进元数据库的 `dw_inspection_runs`、`dw_inspection_findings`、`dw_inspection_fixes` 三张表。
+- 每个批次在 `dw_inspection_runs` 里记三项会话信息：发起会话、治理助手会话（`assistant_session_id`）、发起会话被删除的时间（`origin_session_deleted_at`）。修复在治理助手会话里进行，不回到发起会话；发起会话被删除后，批次仍可查看和修复。
 
 ## 改哪里，验证哪里
 
 - `tests/unit_tests/orchestration/test_inspection_endpoints.py`、`test_inspection_runs.py`、`test_inspection_service.py`：接口、批次列表和结果存储。
+- `tests/unit_tests/orchestration/test_inspection_session_binding.py`：批次的会话绑定。
 
 ## 文档同步
 

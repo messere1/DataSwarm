@@ -3,21 +3,27 @@
 
 覆盖：
 - to_session_info 透出 workspace_id
-- project_adapter 三个列表接口的 workspace 归桶过滤
-- CronJob.workspace_id 序列化 roundtrip 与旧数据兜底
+- 项目会话列表接口（置顶 / 项目会话）的 workspace 归桶过滤
+- 定时任务与数据工作空间的绑定（绑定、清除、未绑定归默认空间）
 """
 from __future__ import annotations
 
 import pytest
 
-from jiuwenswarm.server.runtime.session.session_info import to_session_info
-from jiuwenswarm.server.runtime.gateway_adapter.project_adapter import (
-    _load_pinned_sessions,
-    _load_project_sessions,
-    _session_matches_workspace,
+from jiuwenswarm.runtime.cron import workspace_binding
+from jiuwenswarm.server.control.store.project_queries import (
     _workspace_bucket,
 )
-from jiuwenswarm.gateway.cron.models import CronJob
+from jiuwenswarm.server.control.store.project_queries import (
+    load_pinned_sessions as _load_pinned_sessions,
+)
+from jiuwenswarm.server.control.store.project_queries import (
+    load_project_sessions as _load_project_sessions,
+)
+from jiuwenswarm.server.control.store.project_queries import (
+    session_matches_workspace as _session_matches_workspace,
+)
+from jiuwenswarm.server.runtime.session.session_info import to_session_info
 
 
 # ===========================================================================
@@ -78,13 +84,11 @@ class TestSessionMatchesWorkspace:
 
 
 # ===========================================================================
-# project_adapter 列表过滤（pinned / get_sessions）
+# 项目会话列表过滤（pinned / get_sessions）
 # ===========================================================================
 @pytest.fixture()
 def sessions_with_workspace(tmp_path, monkeypatch):
     """两个工作空间各一条置顶 + 一条普通会话。"""
-    from jiuwenswarm.server.runtime.session import session_metadata as sm
-
     d = tmp_path / "sessions"
     d.mkdir()
     monkeypatch.setattr(
@@ -92,7 +96,7 @@ def sessions_with_workspace(tmp_path, monkeypatch):
         lambda: d,
     )
     monkeypatch.setattr(
-        "jiuwenswarm.server.runtime.gateway_adapter.project_adapter.collect_all_sessions_metadata",
+        "jiuwenswarm.server.control.store.project_queries.collect_all_sessions_metadata",
         lambda: [
             {
                 "session_id": "ws-bank-pin",
@@ -189,45 +193,40 @@ class TestProjectSessionsWorkspaceFilter:
 
 
 # ===========================================================================
-# CronJob.workspace_id 序列化
+# 定时任务与数据工作空间的绑定
 # ===========================================================================
-class TestCronJobWorkspaceId:
+@pytest.fixture
+def binding_file(tmp_path, monkeypatch):
+    path = tmp_path / "cron" / "cron_workspaces.json"
+    monkeypatch.setattr(workspace_binding, "_binding_path", lambda: path)
+    return path
+
+
+class TestCronWorkspaceBinding:
     @staticmethod
-    def _base_kwargs() -> dict:
-        return {
-            "name": "job",
-            "cron_expr": "0 9 * * *",
-            "timezone": "Asia/Shanghai",
-            "description": "d",
-            "targets": "web",
-        }
+    def test_bind_and_read_back(binding_file):
+        workspace_binding.bind_cron_workspace("j1", "  bank  ")
+        assert workspace_binding.get_cron_workspace("j1") == "bank"
+        assert binding_file.is_file()
 
     @staticmethod
-    def test_roundtrip():
-        job = CronJob.from_dict({
-            **TestCronJobWorkspaceId._base_kwargs(),
-            "id": "j1",
-            "workspace_id": "bank",
-        })
-        assert job.workspace_id == "bank"
-        d = job.to_dict()
-        assert d["workspace_id"] == "bank"
-        assert CronJob.from_dict(d).workspace_id == "bank"
+    def test_unbound_job_belongs_to_default_workspace(binding_file):
+        assert workspace_binding.get_cron_workspace("j2") == ""
+        assert not binding_file.exists()
 
     @staticmethod
-    def test_legacy_data_defaults_empty():
-        job = CronJob.from_dict({
-            **TestCronJobWorkspaceId._base_kwargs(),
-            "id": "j2",
-        })
-        assert job.workspace_id == ""
-        assert job.to_dict()["workspace_id"] == ""
+    def test_empty_workspace_and_unbind_clear_the_binding(binding_file):
+        workspace_binding.bind_cron_workspace("j1", "bank")
+        workspace_binding.bind_cron_workspace("j2", "risk")
+        workspace_binding.bind_cron_workspace("j1", "")
+        workspace_binding.unbind_cron_workspace("j2")
+        assert workspace_binding.get_cron_workspace("j1") == ""
+        assert workspace_binding.get_cron_workspace("j2") == ""
 
     @staticmethod
-    def test_workspace_id_strips():
-        job = CronJob.from_dict({
-            **TestCronJobWorkspaceId._base_kwargs(),
-            "id": "j3",
-            "workspace_id": "  bank  ",
-        })
-        assert job.workspace_id == "bank"
+    def test_unreadable_binding_file_is_treated_as_empty(binding_file):
+        binding_file.parent.mkdir(parents=True)
+        binding_file.write_text("{not json", encoding="utf-8")
+        assert workspace_binding.get_cron_workspace("j1") == ""
+        workspace_binding.bind_cron_workspace("j1", "bank")
+        assert workspace_binding.get_cron_workspace("j1") == "bank"

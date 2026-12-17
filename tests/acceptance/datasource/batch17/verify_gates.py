@@ -29,7 +29,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 ROOT = Path(__file__).resolve().parents[4]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 OUTPUT = ROOT / "artifact" / "datasource-validation"
 EXPECTED = {
     "Q1": [["2318839.9200"]],

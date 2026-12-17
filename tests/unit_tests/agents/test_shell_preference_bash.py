@@ -37,17 +37,23 @@ def _mock_shells(monkeypatch, *, git_bash, path_bash, powershell="C:\\Windows\\.
     monkeypatch.setattr(shell_environment.shutil, "which", fake_which)
 
 
+def _prompt(language: str, os_type: str) -> str:
+    """Render the prompt from a capability snapshot taken with the mocked probes."""
+    capabilities = shell_environment._detect_shell_capabilities(os_type)
+    return build_shell_environment_prompt(language, os_type, capabilities=capabilities)
+
+
 class TestUnifiedBashPrompt:
     def test_git_bash_available_outputs_unified_rules(self, monkeypatch) -> None:
         _mock_shells(monkeypatch, git_bash=GIT_BASH_PATH, path_bash=None)
         monkeypatch.setenv("JIUWENSWARM_SHELL_PREFERENCE", "bash")
 
-        prompt = build_shell_environment_prompt("cn", "win32")
+        prompt = _prompt("cn", "win32")
 
         assert "统一使用 bash" in prompt
         assert "shell_type: bash" in prompt
         assert "heredoc" in prompt
-        # 不再输出条件式的二选一规则
+        # 只给统一使用 bash 的规则，不出现按命令类型二选一的条件规则
         assert "不要使用 POSIX 命令" not in prompt
         assert "优先使用 PowerShell" not in prompt
 
@@ -55,7 +61,7 @@ class TestUnifiedBashPrompt:
         _mock_shells(monkeypatch, git_bash=None, path_bash=r"C:\cygwin\bin\bash.exe")
         monkeypatch.setenv("JIUWENSWARM_SHELL_PREFERENCE", "bash")
 
-        prompt = build_shell_environment_prompt("cn", "win32")
+        prompt = _prompt("cn", "win32")
 
         assert "统一使用 bash" in prompt
 
@@ -63,7 +69,7 @@ class TestUnifiedBashPrompt:
         _mock_shells(monkeypatch, git_bash=GIT_BASH_PATH, path_bash=None)
         monkeypatch.setenv("JIUWENSWARM_SHELL_PREFERENCE", "bash")
 
-        prompt = build_shell_environment_prompt("en", "win32")
+        prompt = _prompt("en", "win32")
 
         assert "uses bash uniformly" in prompt
         assert "shell_type: bash" in prompt
@@ -72,7 +78,7 @@ class TestUnifiedBashPrompt:
     def test_no_env_keeps_conditional_rules(self, monkeypatch) -> None:
         _mock_shells(monkeypatch, git_bash=GIT_BASH_PATH, path_bash=None)
 
-        prompt = build_shell_environment_prompt("cn", "win32")
+        prompt = _prompt("cn", "win32")
 
         assert "统一使用 bash" not in prompt
         assert "可以使用 bash/Git Bash 执行 POSIX 命令" in prompt
@@ -81,7 +87,7 @@ class TestUnifiedBashPrompt:
         _mock_shells(monkeypatch, git_bash=None, path_bash=None)
         monkeypatch.setenv("JIUWENSWARM_SHELL_PREFERENCE", "bash")
 
-        prompt = build_shell_environment_prompt("cn", "win32")
+        prompt = _prompt("cn", "win32")
 
         assert "统一使用 bash" not in prompt
         assert "优先使用 PowerShell 或 cmd" in prompt
@@ -90,7 +96,7 @@ class TestUnifiedBashPrompt:
         _mock_shells(monkeypatch, git_bash=None, path_bash=WSL_STUB_PATH)
         monkeypatch.setenv("JIUWENSWARM_SHELL_PREFERENCE", "bash")
 
-        prompt = build_shell_environment_prompt("cn", "win32")
+        prompt = _prompt("cn", "win32")
 
         assert "统一使用 bash" not in prompt
         assert "优先使用 PowerShell 或 cmd" in prompt
@@ -99,7 +105,7 @@ class TestUnifiedBashPrompt:
         _mock_shells(monkeypatch, git_bash=GIT_BASH_PATH, path_bash=None)
         monkeypatch.setenv("JIUWENSWARM_SHELL_PREFERENCE", "powershell")
 
-        prompt = build_shell_environment_prompt("cn", "win32")
+        prompt = _prompt("cn", "win32")
 
         assert "统一使用 bash" not in prompt
 
@@ -108,7 +114,7 @@ class TestNonWindowsUnchanged:
     def test_linux_prompt_not_affected_by_preference(self, monkeypatch) -> None:
         monkeypatch.setenv("JIUWENSWARM_SHELL_PREFERENCE", "bash")
 
-        prompt = build_shell_environment_prompt("cn", "linux")
+        prompt = _prompt("cn", "linux")
 
         assert "Bash/sh" in prompt
         assert "PowerShell" not in prompt

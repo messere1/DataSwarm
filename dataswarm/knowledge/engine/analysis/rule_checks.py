@@ -137,7 +137,8 @@ def _filter_present(tree: exp.Expression, rule: dict, dialect: str) -> bool:
                     return False
             elif isinstance(source, Scope) and not visit(source, {p[1:] for p in protected if p[0] == alias}):
                 return False
-        for branch in scope.union_scopes:
+        # sqlglot names the branches of UNION/INTERSECT/EXCEPT set_operation_scopes; older releases call them union_scopes.
+        for branch in getattr(scope, "set_operation_scopes", None) or getattr(scope, "union_scopes", ()):
             if not visit(branch, protected):
                 return False
         # Scalar subqueries are independently checked, never used to satisfy an outer rule.

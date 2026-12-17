@@ -2,12 +2,15 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 """send_file_to_user 路径列表解析：Windows 单反斜杠 JSON 串容错。
 
-事故背景（dacomp-zh-001）：模型把 abs_file_path_list 传成未转义的 JSON 字符串
-数组 `'["D:\\job\\a.md"]'`，json.loads 因 `\\j` 非法转义失败，旧逻辑把整串当成
-一个路径，isfile 必然 False → 误报「所有文件均不存在」，三次交付全失败。
+模型常把 abs_file_path_list 传成未转义的 JSON 字符串数组 `'["D:\\job\\a.md"]'`，
+其中 `\\j` 是非法转义、`\\n` 会被解成换行；解析时反斜杠一律按字面量处理，
+保证每个路径原样取出。
 """
-from jiuwenswarm.agents.harness.common.tools.send_file_to_user import (
+import pytest
+
+from jiuwenswarm.agents.harness.common.rails.permissions.generated_artifact_delivery import (
     _parse_path_list_string,
+    normalize_send_file_paths,
 )
 
 
@@ -37,5 +40,17 @@ class TestParsePathListString:
     def test_single_path_string(self):
         assert _parse_path_list_string('"D:/a.md"') == "D:/a.md"
 
-    def test_unparseable_returns_none(self):
-        assert _parse_path_list_string("not a json") is None
+    def test_unparseable_text_raises(self):
+        with pytest.raises(ValueError):
+            _parse_path_list_string("not a json")
+
+
+class TestNormalizeSendFilePaths:
+    def test_windows_json_array_string(self):
+        assert normalize_send_file_paths('["D:\\job\\a.md", "D:\\new\\b.csv"]') == (
+            "D:\\job\\a.md",
+            "D:\\new\\b.csv",
+        )
+
+    def test_plain_path_string_is_one_path(self):
+        assert normalize_send_file_paths("not a json") == ("not a json",)
