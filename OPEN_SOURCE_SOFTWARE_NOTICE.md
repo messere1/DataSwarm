@@ -19,7 +19,64 @@ The browser-free runtime archive contains the following production packages reso
 | playwright-core | 1.62.0-alpha-1783623505000 | Apache-2.0 | npm package `playwright-core` |
 | fsevents (optional; omitted from the cross-platform archive) | 2.3.2 | MIT | npm package `fsevents` |
 
-### Software: Python 3.11.x, 3.12.x, 3.13.x
+### Bundled GitCode CLI
+
+The frozen executable bundles the current platform's pre-compiled native binary from the `gitcode-cli` Python distribution (`gc_cli/bin/`), installed as the `gitcode` command.
+
+| Software | Version | License | Provenance |
+|---|---:|---|---|
+| gitcode-cli | 0.12.0 | MIT | PyPI package `gitcode-cli` (`https://gitcode.com/gitcode-cli/cli`) |
+
+**License:** MIT License
+
+Copyright (c) 2026 gitcode-cli contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+### Bundled Fluent UI System Icons
+
+The Office conversations insert icons from the 24 px regular and filled set, bundled in
+`jiuwenswarm/office/fluent_icons/` (built by `scripts/update_fluent_icons.py`).
+
+| Software | Version | License | Provenance |
+|---|---:|---|---|
+| Fluent UI System Icons | 1.1.345 | MIT | npm package `@fluentui/svg-icons` (`https://github.com/microsoft/fluentui-system-icons`) |
+
+**License:** MIT License
+
+Copyright (c) 2020 Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+### Software: Python 3.11.x, 3.12.x, 3.13.x, 3.14.x
 
 **License:** Python Software Foundation License V2
 
@@ -68,7 +125,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 
 ### License: Apache License V2.0
 
-**Software:** a2a-sdk, aiofiles, aiohttp (Apache-2.0 AND MIT), aiosignal, bcrypt, chromadb, courlan, cryptography (Apache-2.0 OR BSD-3-Clause), cyclopts, dashscope, diskcache, distro, fastmcp, flatbuffers, frozenlist, google-adk, google-api-core, google-auth, google-genai, googleapis-common-protos, grpcio, hf-xet, htmldate, huggingface_hub, importlib_metadata, importlib_resources, jsonschema-path, kubernetes, multidict, neo4j (Apache-2.0 AND Python-2.0), openai, openjiuwen, opentelemetry-api, opentelemetry-exporter-otlp-proto-common, opentelemetry-exporter-otlp-proto-grpc, opentelemetry-exporter-otlp-proto-http, opentelemetry-proto, opentelemetry-sdk, opentelemetry-semantic-conventions, overrides, packaging, pathable, playwright, prometheus_client (Apache-2.0 AND BSD-2-Clause), propcache, proto-plus, py-key-value-aio, py-key-value-shared, pyarrow, pymilvus, pyOpenSSL, pypdfium2 (incl. bundled pdfium; BSD-3-Clause), PyPika, python-dateutil (Apache-2.0 OR BSD-3-Clause), python-multipart, python-socks, regex (Apache-2.0 AND CNRI-Python), requests, requests-toolbelt, safetensors, sortedcontainers, structlog, tenacity, tokenizers, trafilatura, transformers, uv, watchdog, websocket-client, yarl
+**Software:** a2a-sdk, aiofiles, aiohttp (Apache-2.0 AND MIT), aiosignal, bcrypt, chromadb, courlan, cryptography (Apache-2.0 OR BSD-3-Clause), cyclopts, dashscope, diskcache, distro, fastmcp, flatbuffers, frozenlist, google-adk, google-api-core, google-auth, google-genai, googleapis-common-protos, grpcio, hf-xet, htmldate, huggingface_hub, importlib_metadata, importlib_resources, jsonschema-path, kubernetes, multidict, neo4j (Apache-2.0 AND Python-2.0), openai, openjiuwen, opentelemetry-api, opentelemetry-exporter-otlp-proto-common, opentelemetry-exporter-otlp-proto-grpc, opentelemetry-exporter-otlp-proto-http, opentelemetry-proto, opentelemetry-sdk, opentelemetry-semantic-conventions, overrides, packaging, pathable, pdfjs-dist, playwright, prometheus_client (Apache-2.0 AND BSD-2-Clause), propcache, proto-plus, py-key-value-aio, py-key-value-shared, pyarrow, pymilvus, pyOpenSSL, pypdfium2 (incl. bundled pdfium; BSD-3-Clause), PyPika, python-dateutil (Apache-2.0 OR BSD-3-Clause), python-multipart, python-socks, regex (Apache-2.0 AND CNRI-Python), requests, requests-toolbelt, safetensors, sortedcontainers, structlog, tenacity, tokenizers, trafilatura, transformers, uv, watchdog, websocket-client, yarl
 
 Copyright (c) 2007 Pallets
 All rights reserved.

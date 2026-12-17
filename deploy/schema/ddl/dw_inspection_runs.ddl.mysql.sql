@@ -10,6 +10,9 @@ CREATE TABLE IF NOT EXISTS `dw_inspection_runs` (
   `artifact_dir`         VARCHAR(500) NULL,
   `session_id`           VARCHAR(100) NULL,
   `workspace_id`         VARCHAR(100) NULL,
+  -- 修复用的治理助手会话；发起会话被删除的时间
+  `assistant_session_id` VARCHAR(100) NULL,
+  `origin_session_deleted_at` VARCHAR(30) NULL,
   `health_scores_json`   TEXT       NULL,
   `summary_json`         TEXT       NULL,
   `created_at`           VARCHAR(30)  NULL,

@@ -315,9 +315,9 @@ def xls_env(tmp_path, monkeypatch):
         "JIUWENSWARM_DATA_ROOTS",
         str(Path(__file__).parent.resolve()) + os.pathsep + str(tmp_path),
     )
-    from jiuwenswarm.common import utils
+    from jiuwenswarm.common import paths
 
-    monkeypatch.setattr(utils, "_workspace_base_dir", None)
+    monkeypatch.setattr(paths, "_workspace_base_dir", None)
     yield tmp_path
 
 

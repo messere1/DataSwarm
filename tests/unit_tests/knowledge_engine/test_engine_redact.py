@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from dataswarm.knowledge.engine.common.redact import mask_sensitive
@@ -53,3 +55,14 @@ def test_ordinary_text_is_untouched(text):
 def test_non_string_input():
     assert mask_sensitive(None) == ""
     assert mask_sensitive(ValueError("api_key=abc")) == "api_key=***"
+
+
+@pytest.mark.parametrize("unit", ["a+", "a.", "a-", "x://", "a"])
+def test_long_runs_stay_linear(unit):
+    """长串（几十万字符的标点或协议名重复）也要在常数倍时间内处理完，凭据照常遮掉。"""
+    text = unit * (200_000 // len(unit)) + " postgresql://u:pw-secret@h/db api_key=key-secret"
+    began = time.perf_counter()
+    masked = mask_sensitive(text)
+    assert time.perf_counter() - began < 3
+    assert "pw-secret" not in masked
+    assert "key-secret" not in masked

@@ -9,7 +9,7 @@
   COPY TO 导出、视图名碰撞拒绝、COPY 路径越界拒绝
 
 隔离：JIUWENSWARM_DATA_DIR + JIUWENSWARM_DATA_ROOTS 指向 tmp_path，
-并重置 utils._workspace_base_dir 模块缓存（否则首个用例的 home 会固化）；
+并重置 paths._workspace_base_dir 模块缓存（否则首个用例的 home 会固化）；
 收尾 close_warehouses()（Windows 下文件锁阻碍 tmp_path 清理）。
 """
 from __future__ import annotations
@@ -30,9 +30,9 @@ pytest.importorskip("duckdb", reason="DuckDB is not installed")
 def warehouse_env(tmp_path, monkeypatch):
     monkeypatch.setenv("JIUWENSWARM_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JIUWENSWARM_DATA_ROOTS", str(tmp_path))
-    from jiuwenswarm.common import utils
+    from jiuwenswarm.common import paths
 
-    monkeypatch.setattr(utils, "_workspace_base_dir", None)
+    monkeypatch.setattr(paths, "_workspace_base_dir", None)
     yield tmp_path
     from dataswarm.knowledge.engine.access.connectors.duckdb_connector import close_warehouses
 

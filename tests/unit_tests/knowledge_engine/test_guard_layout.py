@@ -48,7 +48,8 @@ BASE_FILES_USING_ENGINE = {
     "agents/harness/common/rails/analysis_runtime_rail.py",  # 产品客户端适配导入，执行只经内部 HTTP
     "agents/harness/common/rails/analysis_task_tool.py",  # 工具参数诊断适配导入
     "agents/harness/common/rails/data_entry_contracts.py",  # 纯入口数据契约
-    "gateway/channel_manager/web/analysis_http.py",  # 网关接收「分析有更新」通知的入口，校验令牌时用引擎的函数
+    # 网关内部通知入口（分析有更新、工作空间变更）的公共校验，校验令牌时用引擎的函数
+    "gateway/channel_manager/web/internal_http.py",
     "server/runtime/agent_adapter/interface_deep.py",  # 读取工作空间列表
     "agents/harness/common/rails/runtime_prompt_rail.py",  # 会话流程读取工作空间上下文
     # 技能脚本解析 agent 交来的 JSON，走引擎的统一入口 validation_feedback（只依赖标准库）

@@ -17,6 +17,7 @@ _ENV_KEYS = (
     "JIUWENSWARM_DATA_DIR",
     "JIUWENSWARM_HOME",
     "JIUWENSWARM_SHELL_PREFERENCE",
+    "JIUWENSWARM_DATA_LAYOUT",
     *dataswarm_boot._DEFAULT_PORT_BASES,
 )
 
@@ -50,6 +51,14 @@ def test_shell_preference_default_preserves_explicit_values(monkeypatch, value):
         monkeypatch.setenv("JIUWENSWARM_SHELL_PREFERENCE", value)
     dataswarm_boot._apply_defaults()
     assert os.environ["JIUWENSWARM_SHELL_PREFERENCE"] == ("bash" if value is None else value)
+
+
+@pytest.mark.parametrize("value", [None, "legacy", "profile"])
+def test_data_layout_defaults_to_flat_and_keeps_explicit_values(monkeypatch, value):
+    if value is not None:
+        monkeypatch.setenv("JIUWENSWARM_DATA_LAYOUT", value)
+    dataswarm_boot._apply_defaults()
+    assert os.environ["JIUWENSWARM_DATA_LAYOUT"] == (value or "legacy")
 
 
 def test_apply_defaults_injects_port_group():
@@ -89,9 +98,9 @@ def test_port_group_clears_baseline_scan_range():
 
 
 def test_all_entry_wrappers_exist():
-    """11 个 dataswarm* 入口 wrapper 齐备且可调用（入口注册契约）。"""
+    """dataswarm* 入口 wrapper 齐备且可调用（入口注册契约）。"""
     expected = {
-        "main", "app_main", "agentserver_main", "gateway_main", "web_main",
+        "main", "process_main", "app_main", "agentserver_main", "gateway_main", "web_main",
         "start_main", "stop_main", "init_main", "desktop_main",
         "acp_main", "acp_chat_main",
     }

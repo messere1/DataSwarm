@@ -94,6 +94,41 @@ class InspectionHandlerMixin:
 
         return inspection_service.list_runs(meta_ref, workspace_id=workspace_id or None)
 
+    def _handle_run_session_binding_post(self, parsed, path: str) -> None:
+        """写批次的会话绑定：治理助手会话，或标记发起会话已删除。"""
+        parts = path.split("/")
+        run_id = parts[4] if len(parts) == 6 else ""
+        if not run_id or not self._safe_run_id(run_id):
+            self._write_json(400, {"error": "invalid_run_id"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+        except ValueError:
+            self._write_json(400, {"error": "invalid_json"})
+            return
+        sid = str(body.get("session_id", "") if isinstance(body, dict) else "").strip()
+        if not sid:
+            self._write_json(400, {"error": "session_id_required"})
+            return
+        meta_ref, meta_err = self._inspection_meta_ref(
+            (self._parse_query(parsed.query).get("workspace_id") or "").strip() or None
+        )
+        if meta_err or not meta_ref:
+            self._write_json(400, {"error": meta_err or "metadata_db_not_configured"})
+            return
+        from dataswarm.knowledge.engine.governance import inspection_service
+
+        if path.endswith("/assistant-session"):
+            out = inspection_service.bind_assistant_session(meta_ref, run_id, sid)
+        else:
+            out = inspection_service.mark_origin_session_deleted(meta_ref, run_id, sid)
+        if out.get("status") != "ok":
+            self._write_json(500, {"error": "session_binding_failed", "detail": out.get("reason", "")})
+            return
+        out.pop("status", None)
+        self._write_json(200, out)
+
     def _handle_inspection_api_get(self, parsed) -> None:
         path = parsed.path.rstrip("/")
         query = self._parse_query(parsed.query)
@@ -323,9 +358,9 @@ class InspectionHandlerMixin:
         if path == "/api/inspection/fix/persist":
             self._handle_inspection_fix_persist_post(parsed)
             return
-        # 补绑会话：POST /api/inspection/runs/{run_id}/bind-session，body { session_id }
-        # 对话触发巡检时 env 注入不可靠，前端在治理页选中该 run 且 manifest 无 session_id 时补绑，
-        # 使修复能切回发起会话复用上下文。
+        # 补绑发起会话：POST /api/inspection/runs/{run_id}/bind-session，body { session_id }
+        # 对话触发巡检时 env 注入不可靠，前端在治理页选中该 run 且无 session_id 时用当前会话补绑，
+        # 用于追溯巡检来源。
         if path.startswith("/api/inspection/runs/") and path.endswith("/bind-session"):
             run_id = path.split("/")[4]
             try:
@@ -358,6 +393,13 @@ class InspectionHandlerMixin:
             except Exception as exc:  # noqa: BLE001 —— 补绑失败不阻塞查看
                 logger.warning("[inspection][warn] 会话补绑落库失败 run=%s: %s", run_id, exc)
             self._write_json(200, {"run_id": run_id, "session_id": sid})
+            return
+        # 治理助手会话：POST /api/inspection/runs/{run_id}/assistant-session，body { session_id }
+        # 发起会话已删除：POST /api/inspection/runs/{run_id}/origin-session-deleted，body { session_id }
+        if path.startswith("/api/inspection/runs/") and path.endswith(
+            ("/assistant-session", "/origin-session-deleted")
+        ):
+            self._handle_run_session_binding_post(parsed, path)
             return
         if path != "/api/inspection/runs":
             self._write_json(404, {"error": "not_found"})

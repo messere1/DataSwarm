@@ -11,6 +11,11 @@ from jiuwenswarm.agents.harness.common.prompt import shell_environment
 from dataswarm.upstream_patches.preferred_shell_routing import install_preferred_shell_routing_patch
 
 
+def _win_prompt() -> str:
+    capabilities = shell_environment._detect_shell_capabilities("win32")
+    return shell_environment.build_shell_environment_prompt("en", "win32", capabilities=capabilities)
+
+
 @pytest.fixture
 def clean_search(monkeypatch):
     for key in ("GIT_BASH", "GIT_BASH_PATH", "ProgramFiles", "ProgramFiles(x86)", "LocalAppData"):
@@ -34,7 +39,7 @@ def test_nonstandard_git_layout_agrees_with_prompt_and_upstream(tmp_path, monkey
     from openjiuwen.core.sys_operation.shell import ShellType
     assert command_tools._available_bash(allow_wsl=False) == str(bash)
     assert shell_environment._available_git_bash() == str(bash)
-    assert "shell_type: bash" in shell_environment.build_shell_environment_prompt("en", "win32")
+    assert "shell_type: bash" in _win_prompt()
     assert upstream.ShellOperation._resolve_execution_plan("echo ok", ShellType.AUTO)[0][0] == str(bash)
 
 
@@ -71,7 +76,7 @@ def test_wsl_only_path_is_rejected_and_cygwin_path_is_accepted(monkeypatch, clea
                           (r"C:\cygwin\bin\bash.exe", True)]:
         monkeypatch.setattr(shell_discovery.shutil, "which", lambda name: path if name == "bash" else None)
         assert bool(command_tools._available_bash(allow_wsl=False)) is allowed
-        prompt = shell_environment.build_shell_environment_prompt("en", "win32")
+        prompt = _win_prompt()
         assert ("uses bash uniformly" in prompt) is allowed
         if allowed:
             assert "always goes through Git Bash" not in prompt

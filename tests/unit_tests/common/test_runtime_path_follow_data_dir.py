@@ -13,12 +13,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from jiuwenswarm.common import utils as common_utils
+import pytest
+
+from jiuwenswarm.common import paths as common_paths
 
 
 def _reset_workspace_cache(monkeypatch) -> None:
     """清基座 get_user_workspace_dir 的模块级缓存，让本条测试的 env 生效。"""
-    monkeypatch.setattr(common_utils, "_workspace_base_dir", None)
+    monkeypatch.setattr(common_paths, "_workspace_base_dir", None)
 
 
 def test_metrics_default_config_path_follows_data_dir(monkeypatch, tmp_path):
@@ -71,11 +73,15 @@ def test_ensure_runtime_schema_dir_falls_back_without_env(monkeypatch):
     assert ensure._runtime_deploy_schema_dir() == paths.get_user_workspace_dir() / "deploy-schema"
 
 
-def test_personal_context_home_follows_data_dir(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("layout", "relative"), [("legacy", ".personal_context"),
+                                                  ("", "profile/.personal_context")])
+def test_personal_context_home_follows_data_dir(monkeypatch, tmp_path, layout, relative):
+    """DataSwarm runs the flat layout (``legacy``); the profile layout nests it under ``profile/``."""
     _reset_workspace_cache(monkeypatch)
     monkeypatch.setenv("JIUWENSWARM_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("JIUWENSWARM_DATA_LAYOUT", layout)
     from jiuwenswarm.server import personal_context
-    assert personal_context.get_personal_context_home() == tmp_path / ".personal_context"
+    assert personal_context.get_personal_context_home() == tmp_path / relative
 
 
 def test_personal_context_home_falls_back_without_env(monkeypatch):

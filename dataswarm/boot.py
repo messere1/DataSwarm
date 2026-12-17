@@ -14,6 +14,10 @@
   （index 0..9，即 agent 18xxx-27xxx、web/gateway 19xxx-28xxx、frontend
   5xxx-14xxx），也低于 Linux 临时端口段下沿 32768——与基座同跑时互不抢占，
   bind 探测回退降级为纯保险。
+- ``JIUWENSWARM_DATA_LAYOUT`` 默认 ``legacy``：运行时根目录保持平铺布局，不做
+  profile 分区迁移。分区迁移要建兼容符号链接，Windows 上缺少符号链接权限时会
+  请求 UAC 提权、拒绝即中止启动，迁移前还会结束占用数据目录的其他进程。网关等
+  子进程继承同一取值，保证各进程布局一致。
 
 注意：
 - 命名实例（``--name``）的端口组在 ``instances.yaml`` 里显式持久化，历史实例
@@ -119,6 +123,8 @@ def _apply_defaults() -> None:
         logger.info("[dataswarm-boot] JIUWENSWARM_DATA_DIR 默认注入: %s", data_dir)
     for key, value in _DEFAULT_PORT_BASES.items():
         os.environ.setdefault(key, value)
+    # 运行时根目录保持平铺布局（见模块说明）；显式设置优先。
+    os.environ.setdefault("JIUWENSWARM_DATA_LAYOUT", "legacy")
     # 分析链路 shell 统一：Windows 上模型混用 bash/PowerShell 会导致
     # heredoc、$var、引号语义漂移报错——偏好 bash 时系统提示与
     # shell_type=auto 路由统一走 Git Bash（不可用的机器自动回退现状判定）。
@@ -128,17 +134,13 @@ def _apply_defaults() -> None:
     # 都能服务 /api：正式（whl/桌面）单实例形态 app_web 监听 FRONTEND_PORT
     # （前端静态 + /api 代理一体）；dev 形态 vite 占 FRONTEND_PORT 且 /api 代理
     # 到独立 app_web。端口取已 setdefault 的 JIUWENSWARM_FRONTEND_PORT（命名
-    # 实例的端口组随之）。注：dwcli 的 base 解析中显式 DWAGENT_BASE 直接生效
-    # （不走回落探测链），注入值必须两种形态都正确——此前注入 WEB_PORT+2
-    # （30002）只有 dev 形态的独立 app_web 监听，whl 实测（dev42，2026-11-02）
-    # 单实例形态 30002 无人监听 → dwcli 恒连接拒绝。显式设置仍优先。
+    # 实例的端口组随之）。dwcli 的 base 解析中显式 DWAGENT_BASE 直接生效
+    # （不走回落探测链），因此注入值须对两种形态都可达。显式设置仍优先。
     os.environ.setdefault(
         "DWAGENT_BASE", f"http://127.0.0.1:{os.environ.get('JIUWENSWARM_FRONTEND_PORT', '16173')}")
     # agent 的 bash 工具继承本进程 PATH：把服务自身的 Python 目录前置，保证
-    # skill 文档教的 `python -m jiuwenswarm.cli.dwcli` 解析到服务的 Python——
-    # whl 实测（dev42，2026-11-02）：PATH 只含系统 Python，agent 首跳
-    # ModuleNotFoundError 后自愈换完整路径，白耗 1-2 轮对话（冒烟 6 个失败
-    # 调用之一）
+    # skill 文档教的 `python -m jiuwenswarm.cli.dwcli` 解析到服务的 Python，
+    # 避免 PATH 只含系统 Python 时 agent 首次调用找不到模块。
     exe_dir = os.path.dirname(os.path.abspath(sys.executable))
     path_sep = ";" if os.name == "nt" else ":"
     if exe_dir and exe_dir not in (os.environ.get("PATH") or "").split(path_sep):
@@ -151,9 +153,17 @@ def _apply_defaults() -> None:
 def main() -> None:
     """dataswarm（CLI 总入口）引导。"""
     _apply_defaults()
-    from jiuwenswarm.cli.main import main as cli_main
+    from jiuwenswarm.channels.cli.main import main as cli_main
 
     cli_main()
+
+
+def process_main() -> None:
+    """dataswarm-process 引导。"""
+    _apply_defaults()
+    from jiuwenswarm.channels.process_cli.main import main as target
+
+    target()
 
 
 def app_main() -> None:
@@ -175,7 +185,7 @@ def agentserver_main() -> None:
 def gateway_main() -> None:
     """dataswarm-gateway 引导。"""
     _apply_defaults()
-    from jiuwenswarm.gateway.app_gateway import main as target
+    from agent_gateway.app_gateway import main as target
 
     target()
 
@@ -199,10 +209,7 @@ def start_main() -> None:
 def stop_main() -> None:
     """dataswarm-stop 引导：停 ``dataswarm-start`` 起的常规实例（default）。
 
-    whl 实测（dev42，2026-11-02）：原转发 ``debug_launcher`` 只能停 debug
-    形态服务，常规实例报 "No debug service recorded; nothing to stop"——
-    入口与服务编排形态错配，用户装包后无法用 dataswarm-stop 停服务。
-    停命名实例仍走 ``dataswarm-start --stop <name>``。
+    停命名实例使用 ``dataswarm-start --stop <name>``。
     """
     _apply_defaults()
     from jiuwenswarm.start_services import main as target
@@ -230,7 +237,7 @@ def desktop_main() -> None:
 def acp_main() -> None:
     """dataswarm-acp 引导。"""
     _apply_defaults()
-    from jiuwenswarm.gateway.channel_manager.protocol.acp.acp_connect import main as target
+    from jiuwenswarm.acp.provider import main as target
 
     target()
 

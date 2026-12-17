@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 # 裸 INSERT 即整行替换（沿用原有约定）。
 RUNS_COLUMNS = ("`run_id`,`db_ref_alias`,`db_identity`,`db_type`,`status`,`persistence_status`,"
                 "`started_at`,`finished_at`,`artifact_dir`,`session_id`,`workspace_id`,"
+                "`assistant_session_id`,`origin_session_deleted_at`,"
                 "`health_scores_json`,`summary_json`,`created_at`,`db_name`,`inspected_tables_json`,"
                 "`report_start`,`report_end`,`reported_at`")
 
@@ -53,7 +54,11 @@ _RUNS_SQL_BODY = f"`dw_inspection_runs` ({RUNS_COLUMNS}) VALUES"
 
 # 列表查询列（供 list_runs 用；顺序即映射口径）
 _LIST_RUN_COLS = ("`run_id`,`status`,`db_ref_alias`,`db_name`,`started_at`,`finished_at`,"
-                  "`session_id`,`workspace_id`,`artifact_dir`,`summary_json`")
+                  "`session_id`,`workspace_id`,`assistant_session_id`,`origin_session_deleted_at`,"
+                  "`artifact_dir`,`summary_json`")
+
+# 会话绑定列：批次落库按整行替换，这几列由治理页事后写入，落库时沿用表中已有值。
+_BINDING_COLS = "`session_id`,`assistant_session_id`,`origin_session_deleted_at`"
 
 # running/queued 超过该时长仍无终态 → 判超时失败（读时收敛，CURD 无后台任务）。
 # 对话触发的巡检受 bash 工具 1800s 上限约束，正常巡检远小于此值。
@@ -206,8 +211,10 @@ def _parse_finding_row(r: dict) -> dict:
 # LLM 留痕三列（复核 verdict/reason + AI 解读 summary；双方言 DDL 已加；运行期幂等 ALTER）
 _REVIEW_COLUMNS = (("llm_verdict", "VARCHAR(20)"), ("llm_reason", "VARCHAR(1000)"),
                    ("ai_summary", "VARCHAR(1000)"))
-# dw_inspection_runs 增量列（起跑登记 + 按工作空间过滤；加列前落库的历史行为 NULL）
-_RUNS_EXTRA_COLUMNS = (("workspace_id", "VARCHAR(100)"),)
+# dw_inspection_runs 增量列（按工作空间过滤、会话绑定；加列前落库的历史行为 NULL）
+_RUNS_EXTRA_COLUMNS = (("workspace_id", "VARCHAR(100)"),
+                       ("assistant_session_id", "VARCHAR(100)"),
+                       ("origin_session_deleted_at", "VARCHAR(30)"))
 _runs_columns_ensured: set[str] = set()
 
 
@@ -239,7 +246,7 @@ def ensure_review_columns(meta_db_ref: str) -> None:
 
 
 def ensure_runs_columns(meta_db_ref: str) -> bool:
-    """幂等加 workspace_id 列到 dw_inspection_runs（首装库 no-op），返回是否就绪。
+    """幂等补齐 dw_inspection_runs 的增量列（首装库 no-op），返回是否就绪。
 
     列表接口高频轮询，进程内缓存成功结果避免每次探测表结构；失败不缓存，下次重试。
     """
@@ -250,6 +257,19 @@ def ensure_runs_columns(meta_db_ref: str) -> bool:
         return False
     _runs_columns_ensured.add(key)
     return True
+
+
+def _existing_binding(meta_db_ref: str, run_id: str) -> dict:
+    """读取批次已有的会话绑定列；无记录或读取失败返回空 dict。"""
+    ph = _placeholder(meta_db_ref)
+    try:
+        rows = dc.query_dict(meta_db_ref,
+                             f"SELECT {_BINDING_COLS} FROM `dw_inspection_runs` WHERE `run_id`={ph}",
+                             params=[run_id], limit=1)
+    except Exception as exc:  # noqa: BLE001 —— 读不到绑定不阻断落库
+        logger.warning("[inspection][warn] 读取会话绑定失败 run=%s: %s", run_id, exc)
+        return {}
+    return dict(rows[0]) if rows else {}
 
 
 def persist_run(result: dict, *, meta_db_ref: str) -> dict:
@@ -283,6 +303,12 @@ def persist_run(result: dict, *, meta_db_ref: str) -> dict:
         ident_str = db_identity(db_ref_for_run) if db_ref_for_run else ""
     except Exception:
         ident_str = ""
+    if not ensure_runs_columns(meta_db_ref):
+        return {"status": "failed", "reason": "dw_inspection_runs 缺增量列且补列失败"}
+    binding = _existing_binding(meta_db_ref, run_id)
+    origin_deleted_at = str(binding.get("origin_session_deleted_at") or "")
+    # 发起会话已删除的批次，发起会话 id 保持为空
+    session_id = "" if origin_deleted_at else str(meta.get("session_id") or binding.get("session_id") or "")
     run_row = (
         run_id,
         str(meta.get("db_ref_alias") or db_ref_for_run)[:200],
@@ -293,8 +319,10 @@ def persist_run(result: dict, *, meta_db_ref: str) -> dict:
         str(meta.get("run_at") or ""),
         str(result.get("finished_at") or ""),
         str(result.get("stage_artifact_dir") or meta.get("artifact_dir") or ""),
-        str(meta.get("session_id") or ""),
+        session_id,
         str(meta.get("workspace_id") or ""),
+        str(binding.get("assistant_session_id") or ""),
+        origin_deleted_at,
         canonical_json(result.get("health_scores") or {}),
         canonical_json({k: v for k, v in result.items()
                         if k.endswith("_summary") or k in ("errors", "warnings", "status")}),
@@ -303,8 +331,6 @@ def persist_run(result: dict, *, meta_db_ref: str) -> dict:
         str(meta.get("report_start") or ""), str(meta.get("report_end") or ""),
         str(meta.get("run_at") or ""),
     )
-    if not ensure_runs_columns(meta_db_ref):
-        return {"status": "failed", "reason": "dw_inspection_runs 缺 workspace_id 列且补列失败"}
     try:
         ensure_review_columns(meta_db_ref)
         rows, skipped = _findings_rows(result)
@@ -458,6 +484,8 @@ def _run_row_to_manifest(meta_db_ref: str, row: dict, *, now: datetime,
         "finished_at": finished_at,
         "session_id": str(row.get("session_id") or ""),
         "workspace_id": str(row.get("workspace_id") or "default"),
+        "assistant_session_id": str(row.get("assistant_session_id") or ""),
+        "origin_session_deleted_at": str(row.get("origin_session_deleted_at") or ""),
         "artifact_dir": str(row.get("artifact_dir") or ""),
         "errors": errors,
     }
@@ -499,8 +527,16 @@ def list_runs(meta_db_ref: str, *, workspace_id: str | None = None,
     return out
 
 
+def _update_run(meta_db_ref: str, sql: str, params: list) -> int:
+    """执行一条 dw_inspection_runs UPDATE，返回影响行数。"""
+    out = dc.execute(meta_db_ref, sql, params=params, commit=True) or {}
+    return int(out.get("affected_rows", out.get("rowcount", 0)) or 0)
+
+
 def bind_session(meta_db_ref: str, run_id: str, session_id: str) -> dict:
-    """把 run 关联到发起巡检的会话（列表展示 + 修复切回原会话复用上下文）。
+    """记录发起巡检的会话，用于追溯来源。
+
+    发起会话已被删除的批次不接受绑定。
 
     Args:
         meta_db_ref: 元数据库 db_ref
@@ -511,13 +547,71 @@ def bind_session(meta_db_ref: str, run_id: str, session_id: str) -> dict:
     """
     if not run_id or not session_id:
         return {"status": "failed", "reason": "run_id/session_id 为空"}
-    ph = "?" if _meta_db_type(meta_db_ref) == "sqlite" else "%s"
+    ph = _placeholder(meta_db_ref)
     try:
-        out = dc.execute(meta_db_ref,
-                         f"UPDATE `dw_inspection_runs` SET `session_id`={ph} "
-                         f"WHERE `run_id`={ph}",
-                         params=[session_id, run_id], commit=True)
+        ensure_runs_columns(meta_db_ref)
+        affected = _update_run(
+            meta_db_ref,
+            f"UPDATE `dw_inspection_runs` SET `session_id`={ph} WHERE `run_id`={ph} "
+            "AND (`origin_session_deleted_at` IS NULL OR `origin_session_deleted_at`='')",
+            [session_id, run_id])
         return {"status": "ok", "run_id": run_id, "session_id": session_id,
-                "affected_rows": out.get("affected_rows", 0)}
+                "affected_rows": affected}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"[:400]}
+
+
+def bind_assistant_session(meta_db_ref: str, run_id: str, session_id: str) -> dict:
+    """记录批次修复所用的治理助手会话（每个批次一个）。
+
+    Args:
+        meta_db_ref: 元数据库 db_ref
+        run_id: 巡检 run_id
+        session_id: 治理助手会话 ID
+    Returns:
+        {status, run_id, assistant_session_id, affected_rows} 或 {status:failed, reason}
+    """
+    if not run_id or not session_id:
+        return {"status": "failed", "reason": "run_id/session_id 为空"}
+    ph = _placeholder(meta_db_ref)
+    try:
+        ensure_runs_columns(meta_db_ref)
+        affected = _update_run(
+            meta_db_ref,
+            f"UPDATE `dw_inspection_runs` SET `assistant_session_id`={ph} WHERE `run_id`={ph}",
+            [session_id, run_id])
+        return {"status": "ok", "run_id": run_id, "assistant_session_id": session_id,
+                "affected_rows": affected}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"[:400]}
+
+
+def mark_origin_session_deleted(meta_db_ref: str, run_id: str, session_id: str,
+                                deleted_at: str | None = None) -> dict:
+    """发起会话已被删除：批次保留，清空发起会话 id 并记下删除时间。
+
+    只在批次仍指向该会话时生效，避免覆盖期间重新绑定的结果。
+
+    Args:
+        meta_db_ref: 元数据库 db_ref
+        run_id: 巡检 run_id
+        session_id: 已确认删除的发起会话 ID
+        deleted_at: 删除确认时间；缺省取当前时间
+    Returns:
+        {status, run_id, origin_session_deleted_at, affected_rows} 或 {status:failed, reason}
+    """
+    if not run_id or not session_id:
+        return {"status": "failed", "reason": "run_id/session_id 为空"}
+    ph = _placeholder(meta_db_ref)
+    stamp = deleted_at or timeutil.now_iso()
+    try:
+        ensure_runs_columns(meta_db_ref)
+        affected = _update_run(
+            meta_db_ref,
+            f"UPDATE `dw_inspection_runs` SET `session_id`='', `origin_session_deleted_at`={ph} "
+            f"WHERE `run_id`={ph} AND `session_id`={ph}",
+            [stamp, run_id, session_id])
+        return {"status": "ok", "run_id": run_id, "origin_session_deleted_at": stamp if affected else "",
+                "affected_rows": affected}
     except Exception as exc:  # noqa: BLE001
         return {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"[:400]}

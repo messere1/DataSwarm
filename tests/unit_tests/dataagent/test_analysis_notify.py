@@ -1,7 +1,7 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 """Commit notifications, production port resolution and authenticated WS relay."""
 
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import FastAPI
@@ -76,7 +76,8 @@ def test_gateway_relay_validates_origin_token_and_sends_only_identifiers(monkeyp
     monkeypatch.setattr("dataswarm.knowledge.service.internal_auth.get_struct_change_token", lambda: "test-token")
     monkeypatch.setattr(analysis_http, "_session_exists", lambda _: True)
     channel = Mock()
-    channel.send_event_to_session.return_value = 1
+    channel._clients_for_session.return_value = {object()}
+    channel.send_session_event = AsyncMock()
     app = FastAPI()
     analysis_http.attach_analysis_routes(app, channel)
     client = TestClient(app, client=("127.0.0.1", 12345))
@@ -85,7 +86,8 @@ def test_gateway_relay_validates_origin_token_and_sends_only_identifiers(monkeyp
     assert client.post(analysis_http.NOTIFY_PATH, json=payload).status_code == 401
     response = client.post(analysis_http.NOTIFY_PATH, json={**payload, "secret": "excluded"}, headers=headers)
     assert response.status_code == 200
-    channel.send_event_to_session.assert_called_once_with("owner", "chat.analysis_updated", payload)
+    assert response.json() == {"ok": True, "delivered": 1}
+    channel.send_session_event.assert_awaited_once_with("owner", "chat.analysis_updated", payload)
     assert client.post(analysis_http.NOTIFY_PATH, json={**payload, "revision": -1}, headers=headers).status_code == 400
     assert client.post(analysis_http.NOTIFY_PATH, content="invalid", headers=headers).status_code == 400
     outsider = TestClient(app, client=("10.0.0.5", 12345))
@@ -151,10 +153,17 @@ def test_notification_http_transport_works_on_an_arbitrary_production_port(monke
 
 
 def test_real_gateway_websocket_receives_notification_only_for_owning_session(monkeypatch):
-    from jiuwenswarm.gateway.channel_manager.base import RobotMessageRouter
-    from jiuwenswarm.gateway.channel_manager.web.web_channel_app import build_web_channel_app
-    from jiuwenswarm.gateway.channel_manager.web.web_connect import WebChannel, WebChannelConfig
+    """The route is mounted the way the Gateway mounts it: through the extension's route wrapper."""
+    from agent_gateway.channel_manager.base import RobotMessageRouter
+    from agent_gateway.channel_manager.web import web_channel_app
+    from agent_gateway.channel_manager.web.web_connect import WebChannel, WebChannelConfig
 
+    from jiuwenswarm.extensions.dataswarm_gateway.extension import install_http_routes
+
+    # Restore the Gateway's own register_http_routes after the test.
+    monkeypatch.setattr(web_channel_app, "register_http_routes", web_channel_app.register_http_routes)
+    install_http_routes()
+    install_http_routes()  # idempotent: the routes are attached once
     monkeypatch.setattr("dataswarm.knowledge.service.internal_auth.get_struct_change_token", lambda: "test-token")
     monkeypatch.setattr(analysis_http, "_session_exists", lambda _: True)
     channel = WebChannel(WebChannelConfig(enabled=True, path="/production-events"), RobotMessageRouter())
@@ -164,13 +173,14 @@ def test_real_gateway_websocket_receives_notification_only_for_owning_session(mo
         await channel.send_response(ws, req_id, ok=True, payload={"session_id": session_id})
 
     channel.register_method("test.ping", ping)
-    app = build_web_channel_app(channel)
+    app = web_channel_app.build_web_channel_app(channel)
+    assert [getattr(route, "path", None) for route in app.routes].count(analysis_http.NOTIFY_PATH) == 1
     with TestClient(app, client=("127.0.0.1", 12345)) as client:
         with client.websocket_connect("/production-events?user_id=u1&session_id=owner") as owner:
             with client.websocket_connect("/production-events?user_id=u1&session_id=other") as other:
                 for socket in (owner, other):
                     socket.send_json({"type": "req", "id": "ping", "method": "test.ping", "params": {}})
-                    assert socket.receive_json()["ok"]
+                    assert _response(socket, "ping")["ok"]
                 payload = {"session_id": "owner", "workspace_id": "space", "analysis_id": "a", "revision": 7}
                 response = client.post(
                     analysis_http.NOTIFY_PATH, json=payload, headers={"X-Jiuwen-Struct-Change-Token": "test-token"}
@@ -178,6 +188,19 @@ def test_real_gateway_websocket_receives_notification_only_for_owning_session(mo
                 assert response.json() == {"ok": True, "delivered": 1}
                 frame = owner.receive_json()
                 assert frame == {"type": "event", "event": "chat.analysis_updated", "payload": payload}
-                # A ping on the other connection must remain its next frame.
+                # The other session sees its own response and never the analysis event.
                 other.send_json({"type": "req", "id": "after", "method": "test.ping", "params": {}})
-                assert other.receive_json()["id"] == "after"
+                skipped: list[dict] = []
+                assert _response(other, "after", skipped)["ok"]
+                assert all(item.get("event") != "chat.analysis_updated" for item in skipped)
+
+
+def _response(socket, req_id: str, skipped: list | None = None) -> dict:
+    """Read frames until the response to ``req_id``; protocol events such as client.declarations are skipped."""
+    for _ in range(10):
+        frame = socket.receive_json()
+        if frame.get("type") == "res" and frame.get("id") == req_id:
+            return frame
+        if skipped is not None:
+            skipped.append(frame)
+    raise AssertionError(f"no response for {req_id}")
